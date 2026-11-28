@@ -1,25 +1,63 @@
-<p align="center"><img src="jobfinder/web/logo.svg" width="96" alt="Sift logo"></p>
+<div align="center">
 
-<h1 align="center">Sift</h1>
-<p align="center">Self-hosted job finder. Scans job boards on a schedule, ranks the freshest postings by how well they fit you, and lets you swipe through them. No accounts, no cloud, no LLMs.</p>
+<img src="jobfinder/web/logo.svg" width="110" alt="Sift logo">
 
-## What it does
-- **Swipe** through new postings, freshest first, best match first within a day. Save, pass, or save for research. Arrow keys on desktop, swipe on a phone browser.
-- **Match** each posting against your resume skills and experience, and hide roles that ask for far more than you have.
-- **Resume check** reads your PDF the way a basic applicant tracking system does, shows what it could extract, flags what is likely to go wrong, and compares your skills with what scanned postings ask for.
-- **Analysis** of the postings you have collected: demand by skill, what is rising, pay, and which skill to learn next.
-- **Scans** run hourly on a schedule you control (cities, search terms, sites).
-- **Discord digest** twice a day: how many jobs are waiting to apply and how many are left in the swipe queue. Nothing per job.
+# Sift
 
-## Try it locally
+**Your job hunt, filtered down to what actually fits.**
+
+A self-hosted job finder that scans job boards on a schedule, ranks the freshest postings by how well they match *you*, and lets you swipe through them.<br>
+No accounts. No cloud. No LLMs.
+
+<br>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/AyushHRMSingh/Sift/ci.yml?branch=main&style=flat-square&label=ci&color=2e7d32)](https://github.com/AyushHRMSingh/Sift/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12-1a1917?style=flat-square&logo=python&logoColor=ecebe6)
+![FastAPI](https://img.shields.io/badge/FastAPI-1a1917?style=flat-square&logo=fastapi&logoColor=ecebe6)
+![SQLite](https://img.shields.io/badge/SQLite-1a1917?style=flat-square&logo=sqlite&logoColor=ecebe6)
+[![License: MIT](https://img.shields.io/badge/license-MIT-c8452c?style=flat-square)](LICENSE)
+![Self-hosted](https://img.shields.io/badge/self--hosted-yes-c8452c?style=flat-square)
+
+[Quick start](#-quick-start) · [Features](#-features) · [Deploy](#-run-on-a-server) · [Configure](#%EF%B8%8F-configuration) · [Security](#-security)
+
+</div>
+
+<br>
+
+## ✨ Features
+
+| | |
+|---|---|
+| 👆 **Swipe** | Go through new postings freshest first, best match first within a day. Save, pass, or save for research. Arrow keys on desktop, swipe on mobile. |
+| 🎯 **Match** | Every posting is scored against your resume skills and experience. Roles that ask for far more than you have are hidden. |
+| 📄 **Resume check** | Reads your PDF the way a basic applicant tracking system does, shows what it extracted, flags likely problems, and compares your skills with what postings ask for. |
+| 📊 **Analysis** | Demand by skill, what is rising, pay ranges, and which skill to learn next, from the postings you have collected. |
+| ⏱️ **Scheduled scans** | Hourly scans of the cities, search terms and sites you choose. |
+| 🔔 **Discord digest** | Twice a day: jobs waiting to apply and jobs left in your swipe queue. Nothing per job, no spam. |
+
+<br>
+
+## 🚀 Quick start
+
 ```bash
+git clone https://github.com/AyushHRMSingh/Sift.git && cd Sift
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
 cp .env.example .env
 SECURE_COOKIES=0 .venv/bin/python -m jobfinder
 ```
-Open <http://localhost:48213>. If `APP_PASSWORD` is not set in `.env`, a password is generated and printed once on first start. The default user is `admin`. Upload your resume under **Resume** or **Profile**, then run a scan from **Scan**.
 
-## Run on a server (Ubuntu 24.04, no Docker)
+Then open **<http://localhost:48213>**.
+
+1. Sign in as `admin`. If `APP_PASSWORD` isn't set in `.env`, a password is generated and printed once on first start.
+2. Upload your resume under **Resume** or **Profile**.
+3. Run a scan from **Scan**, then start swiping.
+
+<br>
+
+## 🖥️ Run on a server
+
+Tested on Ubuntu 24.04, no Docker needed.
+
 ```bash
 sudo apt install -y python3-venv
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
@@ -27,27 +65,52 @@ cp .env.example .env && $EDITOR .env          # set APP_PASSWORD and PUBLIC_URL
 sed -e "s|__USER__|$USER|g" -e "s|__DIR__|$PWD|g" deploy/jobfinder.service | sudo tee /etc/systemd/system/jobfinder.service
 sudo systemctl daemon-reload && sudo systemctl enable --now jobfinder
 ```
-Sift listens on `127.0.0.1:48213` only. Put Nginx or a Cloudflare Tunnel in front of it, for example `cloudflared tunnel --url http://localhost:48213`, and serve it over HTTPS (the session cookie is `Secure`).
 
-## Configuration
-Everything is in `.env` (see `.env.example`).
+Sift listens on `127.0.0.1:48213` only. Put Nginx or a Cloudflare Tunnel in front of it and serve it over HTTPS (the session cookie is `Secure`):
+
+```bash
+cloudflared tunnel --url http://localhost:48213
+```
+
+<br>
+
+## ⚙️ Configuration
+
+Everything lives in `.env` (see [`.env.example`](.env.example)). All variables are optional.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `APP_USER`, `APP_PASSWORD` | `admin`, generated | Login. `APP_PASSWORD_HASH` is supported (`python -m jobfinder hash-password`). |
-| `PORT`, `HOST` | `48213`, `127.0.0.1` | Where it listens |
+| `PORT`, `HOST` | `48213`, `127.0.0.1` | Where it listens. |
 | `PUBLIC_URL` | unset | Your real address. Enables the forged-Host check and links in Discord messages. |
-| `DATA_DIR` | `./data` | SQLite database and secrets. Back it up by copying the folder. |
-| `DISCORD_WEBHOOK_URL` | unset | Server Settings > Integrations > Webhooks |
-| `REMINDER_TIMES`, `REMINDER_TZ` | `18:30,20:30`, `Asia/Kolkata` | When the Discord digest goes out |
-| `SECURE_COOKIES` | `1` | Set `0` only for plain-http local testing |
-| `SINKS` | unset | Export plugins, for example `jsonl` |
+| `DATA_DIR` | `./data` | SQLite database and secrets. Back up by copying the folder. |
+| `DISCORD_WEBHOOK_URL` | unset | Server Settings → Integrations → Webhooks. |
+| `REMINDER_TIMES`, `REMINDER_TZ` | `18:30,20:30`, `Asia/Kolkata` | When the Discord digest goes out. |
+| `STALE_DAYS` | `30` | Hide jobs posted longer ago from the swipe queue. |
+| `SCRAPE_PROXIES` | unset | Comma-separated proxies; helps when LinkedIn rate-limits your IP. |
+| `SECURE_COOKIES` | `1` | Set `0` only for plain-http local testing. |
+| `SINKS` | unset | Export plugins, for example `jsonl`. |
 
-## Reset
-Stop the service, then `python -m jobfinder reset` (type `wipe` to confirm). It deletes jobs, scans and your profile, keeps the login, and leaves a copy in `data/backups/`. Add `--purge` to delete the backups too.
+<details>
+<summary><b>🧹 Resetting your data</b></summary>
 
-## Security
+<br>
+
+Stop the service, then run `python -m jobfinder reset` and type `wipe` to confirm. It deletes jobs, scans and your profile, keeps the login, and leaves a copy in `data/backups/`. Add `--purge` to delete the backups too.
+
+</details>
+
+<br>
+
+## 🔒 Security
+
 Built for a single user on a public URL.
+
+<details>
+<summary><b>What's protected</b></summary>
+
+<br>
+
 - **Login:** scrypt-hashed passwords supported. Five failed attempts per client per 10 minutes locks that client out, so a bot cannot lock you out.
 - **Bots and scrapers:** everything except `/login`, `/healthz` and `/robots.txt` needs a session. Anonymous clients are rate limited, `robots.txt` disallows all, and responses carry `noindex`.
 - **Requests:** bodies are capped by bytes received (chunked uploads included), and with `PUBLIC_URL` set, requests with a forged `Host` header are refused.
@@ -56,15 +119,32 @@ Built for a single user on a public URL.
 - **Process:** runs as an unprivileged user in a systemd sandbox that can only write `data/`, bound to loopback.
 - **Dependencies:** `requirements.lock` pins exact versions. CI runs the tests and `pip-audit` on every push and every Monday, and Dependabot opens update PRs.
 
-Strongly recommended on top: put **Cloudflare Access** (free) in front so strangers never reach the login page. With Nginx, set `proxy_set_header Host $host;` and `PUBLIC_URL`. Keep the OS patched (`unattended-upgrades`).
+</details>
 
-## Development
+> [!TIP]
+> Put **Cloudflare Access** (free) in front so strangers never reach the login page. With Nginx, set `proxy_set_header Host $host;` and `PUBLIC_URL`. Keep the OS patched (`unattended-upgrades`).
+
+<br>
+
+## 🛠️ Development
+
 ```bash
 .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
 ```
-`jobfinder/web` holds routes, templates and the scheduler. `scan.py` does the scraping, `store.py` the SQLite storage, `skills.py`, `experience.py`, `matching.py` and `resume_check.py` the analysis, and `sinks/` the export plugins.
 
-## Built with
+```
+jobfinder/
+├── web/          routes, templates, auth, scheduler
+├── scan.py       scraping via JobSpy
+├── store.py      SQLite storage
+├── skills.py  experience.py  matching.py  resume_check.py   analysis
+└── sinks/        export plugins (jsonl, sheets, discord)
+```
+
+<br>
+
+## 🙏 Built with
+
 | Project | License | Used for |
 |---|---|---|
 | [JobSpy](https://github.com/speedyapply/JobSpy) (`python-jobspy`) | MIT | scraping job boards |
@@ -75,11 +155,15 @@ Strongly recommended on top: put **Cloudflare Access** (free) in front so strang
 | [pandas](https://github.com/pandas-dev/pandas) | BSD-3 | data handling |
 | [Lucide](https://lucide.dev) | ISC | UI icons (inlined SVG) |
 
-## License
+<br>
+
+## ⚖️ License & disclaimer
+
 MIT, see [LICENSE](LICENSE).
 
-## Disclaimer
 Sift scrapes public job listings through JobSpy. Scraping may violate the terms of service of the sites involved (LinkedIn and Indeed in particular). It is meant for personal use at low volume; you are responsible for how you use it. Not affiliated with any job board.
 
----
-Vibecoded with disdain
+<div align="center">
+<br>
+<sub>Vibecoded with disdain</sub>
+</div>
