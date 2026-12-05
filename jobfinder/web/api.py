@@ -19,8 +19,7 @@ def _val(v):
     return None if v is None or (not isinstance(v, str) and pd.isna(v)) else v
 
 
-def _job(con, row, prof) -> dict:
-    j = store.get_job(con, row["job_url"])
+def _job(j: dict, row, prof) -> dict:
     return {
         "url": j["job_url"], "title": j["title"], "company": j["company"], "city": j["search_city"],
         "site": j["site"], "posted": str(j["date_posted"])[:10] if _val(j["date_posted"]) else None,
@@ -57,7 +56,8 @@ async def queue(request: Request):
         q = matching.ranked(store.load(con, "new", description=False), prof)
         left = len(q)
         q = q[~q["job_url"].isin(exclude)].head(limit)
-        return {"left": left, "jobs": [_job(con, row, prof) for _, row in q.iterrows()]}
+        full = store.get_jobs(con, q["job_url"].tolist())
+        return {"left": left, "jobs": [_job(full[row["job_url"]], row, prof) for _, row in q.iterrows()]}
     finally:
         con.close()
 

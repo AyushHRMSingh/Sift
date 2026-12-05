@@ -101,9 +101,12 @@ def manifest():
                         media_type="application/manifest+json")
 
 
+ICON = (HERE / "logo.svg").read_text()
+
+
 @app.get("/icon.svg")
 def icon():
-    return Response((HERE / "logo.svg").read_text(), media_type="image/svg+xml")
+    return Response(ICON, media_type="image/svg+xml")
 
 
 @app.get("/healthz")
@@ -149,6 +152,7 @@ def swipe_page(request: Request):
             job["missing"] = row["missing"]
             job["have"] = [s for s in job["skills"] if s in prof.skills]
         return render(request, "swipe.html", job=job, left=len(queue), has_profile=bool(prof.skills),
+                      configured=scheduler.configured(con),
                       can_undo=bool(con.execute("SELECT 1 FROM jobs WHERE swiped_at IS NOT NULL LIMIT 1").fetchone()))
     finally:
         con.close()
@@ -228,7 +232,7 @@ def analysis_page(request: Request):
     con = store.connect()
     try:
         prof = matching.Profile(con)
-        df = store.load(con)
+        df = store.load(con, description=False)
     finally:
         con.close()
     return render(request, "analysis.html", a=analyze(df, prof.skills, prof.years), has_profile=bool(prof.skills))
@@ -280,7 +284,7 @@ def resume_view() -> dict | None:
         if not rep:
             return None
         prof = matching.Profile(con)
-        mkt = resume_check.market(store.load(con, description=True), set(prof.skills), prof.years)
+        mkt = resume_check.market(store.load(con, description=False), set(prof.skills), prof.years)
     finally:
         con.close()
     return {**rep, "market": mkt, "score": resume_check.overall(rep["notes"], mkt)}
@@ -316,8 +320,11 @@ async def save_skills(request: Request):
 def scan_page(request: Request, msg: str = ""):
     con = store.connect()
     try:
-        return render(request, "scan.html", cfg=scheduler.get_config(con), scans=store.recent_scans(con),
-                      state=scheduler.state, msg=msg, discord=bool(settings.DISCORD_WEBHOOK_URL), reminder_times=settings.REMINDER_TIMES, reminder_tz=settings.REMINDER_TZ, all_queries=sorted(set(QUERIES) | set(scheduler.get_config(con)["queries"])),
+        cfg = scheduler.get_config(con)
+        return render(request, "scan.html", cfg=cfg, scans=store.recent_scans(con), state=scheduler.state, msg=msg,
+                      configured=scheduler.configured(con),
+                      discord=bool(settings.DISCORD_WEBHOOK_URL), reminder_times=settings.REMINDER_TIMES,
+                      reminder_tz=settings.REMINDER_TZ, all_queries=sorted(set(QUERIES) | set(cfg["queries"])),
                       CITIES=CITIES, SITES=SITES)
     finally:
         con.close()

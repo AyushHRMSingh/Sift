@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block body %}
 {% if msg %}<p class="small">{{ msg }}</p>{% endif %}
+{% if not configured %}<div class="card"><h3>First, pick what to scan</h3>
+  <p class="mut small" style="margin-bottom:0">The scanner is paused until you save the settings below. The ones ticked are suggestions; change them to fit you. Once saved, the first scan starts within a minute if "Scan automatically" is on, or press Scan now.</p></div>{% endif %}
 <div class="card">
   <div class="row"><h3 class="grow">Scanner</h3>
   <form method="post" action="/scan/run"><button class="primary" {{ 'disabled' if state.running }}>{{ 'Running…' if state.running else 'Scan now' }}</button></form></div>
@@ -15,7 +17,7 @@
   {% if discord %}<form method="post" action="/scan/test-alert"><button class="small">Send test</button></form>{% endif %}</div>
   <p class="mut small" style="margin-bottom:0">{% if discord %}On. One message twice a day, at {{ reminder_times|join(', ') }} ({{ reminder_tz }}), with how many jobs are waiting to apply and how many are left to swipe. Nothing is sent per new job.{% else %}Off. Set DISCORD_WEBHOOK_URL in .env and restart.{% endif %}</p>
 </div>
-<form class="card" method="post" action="/scan/config">
+<form class="card" id="settings" method="post" action="/scan/config">
   <h3>Settings</h3>
   <label><input type="checkbox" name="enabled" {{ 'checked' if cfg.enabled }}> Scan automatically</label>
   <label>Every (hours)</label><input name="interval_hours" value="{{ cfg.interval_hours }}" style="max-width:120px">
@@ -28,5 +30,5 @@
   <label><input type="checkbox" name="full_descriptions" {{ 'checked' if cfg.full_descriptions }}> Fetch full descriptions (slower, needed for skills)</label>
   <p><button class="primary">Save settings</button></p>
 </form>
-{% if state.running %}<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}
+{% if state.running %}<script nonce="{{ request.state.nonce }}">setTimeout(() => location.reload(), 5000)</script>{% endif %}
 {% endblock %}

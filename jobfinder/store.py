@@ -14,6 +14,7 @@ DB_PATH = settings.DATA_DIR / "jobs.db"
 COLS = ["job_url", "title", "company", "location", "site", "date_posted", "job_type", "job_level",
         "min_amount", "max_amount", "currency", "description", "search_city", "search_term"]
 STATUSES = ("new", "saved", "research", "applied", "rejected")
+MIN_DESC = 50  # shorter descriptions are stubs and are left out of skill statistics
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS jobs (
@@ -56,6 +57,7 @@ def connect() -> sqlite3.Connection:
             if name not in have:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
     con.execute("CREATE INDEX IF NOT EXISTS idx_jobs_dupkey ON jobs(dupkey)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
     con.commit()
     return con
 
@@ -122,9 +124,11 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
 
 
 def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.DataFrame:
-    """Jobs as a DataFrame with `skills` as a list. Skip descriptions when ranking large queues."""
+    """Jobs as a DataFrame with `skills` as a list and `has_desc` (a real description was captured).
+    Skip descriptions unless you need the text: they are most of the database."""
     cols = "*" if description else ", ".join(c for c in COLS if c != "description") + \
         ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey"
+    cols += f", LENGTH(COALESCE(description, '')) > {MIN_DESC} AS has_desc"
     where, args = "", []
     if status:
         statuses = [status] if isinstance(status, str) else list(status)
@@ -136,14 +140,22 @@ def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.D
     return df
 
 
+def get_jobs(con: sqlite3.Connection, urls: list[str]) -> dict[str, dict]:
+    """Full rows for these urls in one query, keyed by url."""
+    if not urls:
+        return {}
+    cur = con.execute(f"SELECT * FROM jobs WHERE job_url IN ({', '.join('?' * len(urls))})", list(urls))
+    cols = [d[0] for d in cur.description]
+    out = {}
+    for row in cur.fetchall():
+        job = dict(zip(cols, row))
+        job["skills"] = json.loads(job["skills"]) if job.get("skills") else []
+        out[job["job_url"]] = job
+    return out
+
+
 def get_job(con: sqlite3.Connection, url: str) -> dict | None:
-    cur = con.execute("SELECT * FROM jobs WHERE job_url=?", (url,))
-    row = cur.fetchone()
-    if not row:
-        return None
-    job = dict(zip([d[0] for d in cur.description], row))
-    job["skills"] = json.loads(job["skills"]) if job.get("skills") else []
-    return job
+    return get_jobs(con, [url]).get(url)
 
 
 def set_status(con: sqlite3.Connection, url: str, status: str, swipe: bool = False) -> None:

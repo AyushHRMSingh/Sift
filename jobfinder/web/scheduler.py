@@ -17,6 +17,12 @@ def get_config(con) -> dict:
     return {**settings.DEFAULT_SCAN, **(store.get_kv(con, "scan_config", {}) or {})}
 
 
+def configured(con) -> bool:
+    """False on a fresh install until the scan settings are saved once, so nothing is scraped
+    with defaults the user never chose. Installs that already have scans count as configured."""
+    return store.get_kv(con, "scan_config") is not None or store.last_scan(con) is not None
+
+
 def _parse(ts):
     return datetime.fromisoformat(ts) if ts else None
 
@@ -50,7 +56,7 @@ def run_now(manual: bool = False) -> bool:
 
 def due(con) -> bool:
     cfg = get_config(con)
-    if not cfg["enabled"]:
+    if not cfg["enabled"] or not configured(con):
         return False
     last = store.last_scan(con)
     if not last or not last["finished"]:

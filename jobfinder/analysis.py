@@ -8,6 +8,7 @@ STRONG = 60          # match % that counts as a real fit
 MIN_TREND_JOBS = 30  # jobs needed in each week before trends are shown
 MIN_GROUP = 15       # jobs needed per group for the level comparison
 MIN_SALARIES = 15
+ROW_COLS = ("skills", "exp_min", "search_city", "search_term", "min_amount", "currency")
 
 
 def _share(rows: list[list[str]]) -> dict[str, float]:
@@ -28,19 +29,23 @@ def _annual_inr(row) -> float | None:
     return v if 100_000 <= v <= 20_000_000 else None
 
 
-def _match(skills: list[str], have: set[str], bonus: int = 0) -> float:
-    return 100 * (len(have & set(skills)) + bonus) / max(len(skills), 5)
+def _match(skills: set[str], have: set[str], bonus: int = 0) -> float:
+    return 100 * (len(have & skills) + bonus) / max(len(skills), 5)
 
 
 def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
     have = set(mine)
-    df = df[df["skills"].map(bool)].copy() if len(df) else df
+    df = df[df["skills"].map(bool)] if len(df) else df
     out: dict = {"n": len(df)}
     if df.empty:
         return out
-    rows = df.to_dict("records")
+    # records of just the columns used below: converting descriptions too was most of the page time
+    rows = df[[c for c in ROW_COLS if c in df]].to_dict("records")
+    for r in rows:
+        r["skillset"] = set(r["skills"])
     skills_all = [r["skills"] for r in rows]
-    out["n_desc"] = int((df["description"].fillna("").str.len() > 50).sum())
+    out["n_desc"] = int(df["has_desc"].sum()) if "has_desc" in df else \
+        int((df["description"].fillna("").str.len() > 50).sum())
     posted = df["date_posted"].dropna()
     out["range"] = (posted.min(), posted.max()) if len(posted) else None
     out["sites"] = df["site"].value_counts().to_dict()
@@ -94,7 +99,7 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
         base = median(v for _, v in sal)
         by = {}
         for r, v in sal:
-            for s in set(r["skills"]):
+            for s in r["skillset"]:
                 by.setdefault(s, []).append(v)
         out["salary_median"] = base
         out["pay"] = sorted([{"skill": k, "median": median(v), "jobs": len(v), "vs": round((median(v) / base - 1) * 100),
@@ -105,20 +110,18 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
         scored = []
         for r in rows:
             ok = years is None or r["exp_min"] is None or pd.isna(r["exp_min"]) or r["exp_min"] <= years + 1
-            scored.append((r, ok, _match(r["skills"], have)))
+            scored.append((r, ok, _match(r["skillset"], have)))
         eligible = [(r, m) for r, ok, m in scored if ok]
         strong = [(r, m) for r, m in eligible if m >= STRONG]
         out["fit"] = {"eligible": len(eligible), "strong": len(strong), "too_senior": len(scored) - len(eligible),
                       "cities": Counter(r["search_city"] for r, _ in strong).most_common(3)}
 
-        # which missing skill unlocks the most new strong matches
-        near = [(r, m) for r, m in eligible if m < STRONG]
-        learn = []
-        for k, v in share.items():
-            if k in have or v < 0.03:
-                continue
-            unlocked = sum(1 for r, m in near if k in r["skills"] and _match(r["skills"], have, 1) >= STRONG)
-            learn.append({"skill": k, "share": round(v * 100, 1), "unlock": unlocked})
+        # which missing skill unlocks the most new strong matches: a job one skill short of STRONG counts
+        # for every skill it asks for that you lack
+        unlocks = Counter(k for r, m in eligible if m < STRONG and _match(r["skillset"], have, 1) >= STRONG
+                          for k in r["skillset"] - have)
+        learn = [{"skill": k, "share": round(v * 100, 1), "unlock": unlocks[k]}
+                 for k, v in share.items() if k not in have and v >= 0.03]
         out["learn"] = sorted(learn, key=lambda m: (-m["unlock"], -m["share"]))[:8]
 
         # scan tuning: which search terms actually surface good jobs

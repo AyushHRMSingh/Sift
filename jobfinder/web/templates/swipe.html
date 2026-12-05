@@ -11,7 +11,11 @@
 #stamp.pass { right:20px; transform:rotate(6deg); color:var(--fg); border-color:var(--fg) } #stamp.pass.full { background:var(--fg) }
 #stamp.research { left:50%; margin-left:-60px; color:var(--fg); border-color:var(--fg) } #stamp.research.full { background:var(--fg) }
 </style>
-{% if not job %}
+{% if not job and not configured %}
+  <div style="padding:14vh 0 0"><h2 class="title">Set up your scan</h2>
+  <p class="mut">Nothing is scanned until you pick your search terms, cities and sites.</p>
+  <div class="row"><a class="btn primary" href="/scan#settings">Choose what to scan</a></div></div>
+{% elif not job %}
   <div style="padding:14vh 0 0"><h2 class="title">All caught up</h2>
   <p class="mut">New jobs arrive with the hourly scan.</p>
   <div class="row"><a class="btn" href="/saved">Saved jobs</a>

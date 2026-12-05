@@ -42,7 +42,10 @@ def add_skills(df: pd.DataFrame) -> pd.DataFrame:
 
 def demand(df: pd.DataFrame) -> pd.DataFrame:
     """Skill -> job count and share of jobs. Only jobs that have a description are counted."""
-    d = df[df["description"].fillna("").str.len() > 50] if "description" in df else df
+    if "has_desc" in df:
+        d = df[df["has_desc"].astype(bool)]
+    else:
+        d = df[df["description"].fillna("").str.len() > 50] if "description" in df else df
     if "skills" not in d:
         d = add_skills(d)
     counts = Counter(s for row in d["skills"] for s in row)
