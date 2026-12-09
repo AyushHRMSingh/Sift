@@ -68,14 +68,13 @@ sudo systemctl daemon-reload && sudo systemctl enable --now jobfinder
 
 Sift listens on `127.0.0.1:48213` only. Put Nginx or a Cloudflare Tunnel in front of it and serve it over HTTPS (the session cookie is `Secure`).
 
-**Nginx** (point your domain's DNS at the server first, and set `PUBLIC_URL=https://jobs.example.com` in `.env`):
+**Nginx** (set `PUBLIC_URL=https://sift.example.com` in `.env`). The config has two blocks: one for nginx behind a Cloudflare Tunnel, one for nginx facing the internet. Keep the one that fits:
 
 ```bash
-sudo apt install -y nginx certbot python3-certbot-nginx
-sed "s|__DOMAIN__|jobs.example.com|g" deploy/nginx.conf | sudo tee /etc/nginx/sites-available/sift
+sed "s|__DOMAIN__|sift.example.com|g" deploy/nginx.conf | sudo tee /etc/nginx/sites-available/sift
 sudo ln -s /etc/nginx/sites-available/sift /etc/nginx/sites-enabled/sift
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d jobs.example.com
+# Facing the internet only: sudo certbot --nginx -d sift.example.com
 ```
 
 **Cloudflare Tunnel**:
