@@ -35,7 +35,9 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-SystemCallFilter=~@privileged @resources
+SystemCallFilter=~@privileged
+# Refuse a blocked syscall with EPERM instead of killing the process (numpy/OpenBLAS probe a few on import).
+SystemCallErrorNumber=EPERM
 UMask=0077
 
 [Install]

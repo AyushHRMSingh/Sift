@@ -80,7 +80,7 @@ Everything lives in `.env` (see [`.env.example`](.env.example)). All variables a
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APP_USER`, `APP_PASSWORD` | `admin`, generated | Login. `APP_PASSWORD_HASH` is supported (`python -m jobfinder hash-password`). |
+| `APP_USER`, `APP_PASSWORD` | `admin`, generated | Login. `APP_PASSWORD_HASH` is supported (`.venv/bin/python -m jobfinder hash-password`). |
 | `PORT`, `HOST` | `48213`, `127.0.0.1` | Where it listens. |
 | `PUBLIC_URL` | unset | Your real address. Enables the forged-Host check and links in Discord messages. |
 | `DATA_DIR` | `./data` | SQLite database and secrets. Back up by copying the folder. |
@@ -107,7 +107,7 @@ To add your own, copy `software.toml` or `india.toml` into `data/packs/fields/` 
 
 <br>
 
-Stop the service, then run `python -m jobfinder reset` and type `wipe` to confirm. It deletes jobs, scans and your profile, keeps the login, and leaves a copy in `data/backups/`. Add `--purge` to delete the backups too.
+Stop the service, then run `.venv/bin/python -m jobfinder reset` and type `wipe` to confirm. It deletes jobs, scans and your profile, keeps the login, and leaves a copy in `data/backups/`. Add `--purge` to delete the backups too.
 
 </details>
 
