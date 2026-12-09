@@ -66,7 +66,19 @@ sed -e "s|__USER__|$USER|g" -e "s|__DIR__|$PWD|g" deploy/jobfinder.service | sud
 sudo systemctl daemon-reload && sudo systemctl enable --now jobfinder
 ```
 
-Sift listens on `127.0.0.1:48213` only. Put Nginx or a Cloudflare Tunnel in front of it and serve it over HTTPS (the session cookie is `Secure`):
+Sift listens on `127.0.0.1:48213` only. Put Nginx or a Cloudflare Tunnel in front of it and serve it over HTTPS (the session cookie is `Secure`).
+
+**Nginx** (point your domain's DNS at the server first, and set `PUBLIC_URL=https://jobs.example.com` in `.env`):
+
+```bash
+sudo apt install -y nginx certbot python3-certbot-nginx
+sed "s|__DOMAIN__|jobs.example.com|g" deploy/nginx.conf | sudo tee /etc/nginx/sites-available/sift
+sudo ln -s /etc/nginx/sites-available/sift /etc/nginx/sites-enabled/sift
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d jobs.example.com
+```
+
+**Cloudflare Tunnel**:
 
 ```bash
 cloudflared tunnel --url http://localhost:48213
