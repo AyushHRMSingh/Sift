@@ -12,9 +12,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import matching, resume_check, settings, sinks, skills, store
+from .. import matching, packs, resume_check, settings, sinks, skills, store
 from ..analysis import analyze
-from ..config import CITIES, QUERIES, SITES
 from . import api, auth, filters, scheduler, security
 
 HERE = Path(__file__).parent
@@ -26,6 +25,7 @@ logging.basicConfig(level=logging.INFO)
 templates.env.filters["safe_url"] = filters.safe_url
 templates.env.filters["plain"] = filters.plain
 templates.env.filters["money"] = filters.money
+templates.env.filters["pay"] = filters.pay
 templates.env.filters["date"] = lambda v: v.strftime("%d %b") if pd.notna(v) else ""
 
 
@@ -207,8 +207,9 @@ def saved(request: Request, status: str = "saved"):
 @app.get("/saved.csv")
 def saved_csv(status: str = "saved"):
     df = _list(status if status in LISTS else "saved")
-    out = df.assign(skills=df["skills"].map(", ".join), missing=df["missing"].map(", ".join))[
-        ["title", "company", "search_city", "match_%", "exp_min", "exp_max", "date_posted", "skills", "missing", "job_url"]]
+    out = df.assign(skills=df["skills"].map(", ".join), missing=df["missing"].map(", ".join),
+                    salary=[filters.pay(r) for r in df.to_dict("records")])[
+        ["title", "company", "search_city", "match_%", "salary", "exp_min", "exp_max", "date_posted", "skills", "missing", "job_url"]]
     return Response(out.to_csv(index=False), media_type="text/csv",
                     headers={"Content-Disposition": f"attachment; filename={status}-jobs.csv"})
 
@@ -324,8 +325,9 @@ def scan_page(request: Request, msg: str = ""):
         return render(request, "scan.html", cfg=cfg, scans=store.recent_scans(con), state=scheduler.state, msg=msg,
                       configured=scheduler.configured(con),
                       discord=bool(settings.DISCORD_WEBHOOK_URL), reminder_times=settings.REMINDER_TIMES,
-                      reminder_tz=settings.REMINDER_TZ, all_queries=sorted(set(QUERIES) | set(cfg["queries"])),
-                      CITIES=CITIES, SITES=SITES)
+                      reminder_tz=scheduler.reminder_tz(),
+                      all_queries=sorted(set(packs.active().field.queries) | set(cfg["queries"])),
+                      CITIES=list(packs.active().region.cities), SITES=packs.active().region.sites)
     finally:
         con.close()
 
@@ -368,8 +370,8 @@ async def scan_config(request: Request):
         "enabled": f.get("enabled") == "on",
         "interval_hours": num("interval_hours", 1, 0.25, 168),
         "queries": list(dict.fromkeys(q[:80] for q in f.getlist("queries") + extra))[:20],
-        "cities": [c for c in f.getlist("cities") if c in CITIES],
-        "sites": [s for s in f.getlist("sites") if s in SITES],
+        "cities": [c for c in f.getlist("cities") if c in packs.active().region.cities],
+        "sites": [s for s in f.getlist("sites") if s in packs.active().region.sites],
         "results": int(num("results", 30, 5, 100)),
         "days": int(num("days", 7, 1, 30)),
         "full_descriptions": f.get("full_descriptions") == "on",

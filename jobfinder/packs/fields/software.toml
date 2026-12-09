@@ -1,0 +1,102 @@
+# Field pack: software engineering. Copy this file to make a pack for another field.
+# Regexes are matched case-insensitively. Use 'single quotes' so backslashes stay literal.
+
+name = "Software engineering"
+
+# Job titles must match this to be kept...
+title_include = 'develop|engineer|programmer|sde|software|full.?stack|front.?end|back.?end|python|java|react|node|devops|qa automation|sdet|data engineer|web|mobile|android|ios|\.net'
+# ...and must not contain any of these (plain words, not regex): roles too senior for the target level.
+title_exclude = ["senior", "sr.", "sr ", "lead", "principal", "staff", "manager", "architect", "head", "director",
+                 "sde 2", "sde-2", "sde ii", "sde 3", "sde-3", "sde iii", "sde2", "sde3"]
+
+# Words that mark a line in a resume as a job title.
+role_words = ["intern", "engineer", "developer", "sde", "analyst", "programmer", "trainee", "consultant",
+              "architect", "lead", "manager", "designer"]
+
+# Search terms offered on the Scan page; `default_queries` are ticked on a fresh install.
+queries = ["software engineer fresher", "software developer", "SDE 1", "junior developer",
+           "graduate engineer trainee", "full stack developer", "frontend developer",
+           "backend developer", "python developer", "java developer", "react developer",
+           "node.js developer", "data engineer", "devops engineer", "QA automation engineer",
+           "android developer", "ios developer", ".net developer"]
+default_queries = ["software engineer fresher", "software developer", "SDE 1", "junior developer",
+                   "full stack developer", "python developer"]
+
+# Shown in analysis tips when most postings are too senior.
+entry_queries_hint = "'fresher', 'graduate' and 'SDE 1'"
+
+# Links a resume in this field should have. `pattern` is searched in the text and PDF link targets.
+[[resume_links]]
+name = "github"
+label = "GitHub"
+pattern = 'github\.com/[\w-]+'
+missing = "No GitHub link for a developer resume."
+fix = "Add your GitHub profile URL as visible text."
+
+[[resume_links]]
+name = "linkedin"
+label = "LinkedIn"
+pattern = 'linkedin\.com/in/'
+missing = "No LinkedIn link."
+fix = "Add your LinkedIn URL as visible text."
+
+# Skill name -> regex. Order is the order shown on the Profile page.
+[skills]
+"Python" = 'python'
+"Java" = 'java(?!\s*script)'
+"JavaScript" = 'javascript|\bjs\b|ecmascript'
+"TypeScript" = 'typescript'
+"C++" = 'c\+\+'
+"C#" = 'c#'
+"Go" = '\bgolang\b|\bgo\s+(?:lang|developer|programming)'
+"Kotlin" = 'kotlin'
+"Swift" = '\bswift\b'
+"PHP" = '\bphp\b'
+"Ruby" = '\bruby\b'
+"React" = 'react(?:\.?js)?\b'
+"Angular" = 'angular'
+"Vue" = '\bvue(?:\.?js)?\b'
+"Next.js" = 'next\.?js'
+"Node.js" = 'node(?:\.?js)?\b'
+"Express" = 'express\.?js|(?:node\w*|nest\w*)\s*[/,&(]\s*express\b|\bexpress\s+(?:framework|server|api|app)'
+"Django" = 'django'
+"Flask" = 'flask'
+"FastAPI" = 'fastapi'
+"Spring Boot" = 'spring\s*(?:boot|framework|mvc|cloud|security|data)|(?:java|hibernate)\s*[/,&(]\s*spring\b|\bspring\s*[/,]\s*hibernate'
+".NET" = '\.net\b|asp\.net'
+"HTML/CSS" = '\bhtml5?\b|\bcss3?\b'
+"Tailwind" = 'tailwind'
+"Redux" = 'redux'
+"SQL" = '\bsql\b|mysql|postgres(?:ql)?|oracle db|mssql'
+"PostgreSQL" = 'postgres'
+"MongoDB" = 'mongo(?:db)?'
+"Redis" = 'redis'
+"Kafka" = 'kafka'
+"Elasticsearch" = 'elasticsearch|opensearch'
+"AWS" = '\baws\b|amazon web services'
+"Azure" = 'azure'
+"GCP" = '\bgcp\b|google cloud'
+"Docker" = 'docker'
+"Kubernetes" = 'kubernetes|\bk8s\b'
+"Terraform" = 'terraform'
+"CI/CD" = 'ci/cd|\bci\b.{0,3}\bcd\b|jenkins|github actions|gitlab ci'
+"Linux" = 'linux|unix'
+"Git" = '\bgit\b|github|gitlab|bitbucket'
+"REST APIs" = 'restful|rest\s*apis?|rest\s*(?:web\s*)?services?|\brest\s*/\s*soap'
+"GraphQL" = 'graphql'
+"Microservices" = 'microservices?'
+"System Design" = 'system design|low.level design|hld|lld'
+"DSA" = 'data structures?|algorithms?|\bdsa\b'
+"OOP" = '\boop\b|object.oriented'
+"Machine Learning" = 'machine learning|\bml\b|deep learning|\bnlp\b'
+"Pandas/NumPy" = 'pandas|numpy'
+"Spark" = '\bspark\b|pyspark'
+"Airflow" = 'airflow'
+"Selenium" = 'selenium'
+"Testing" = 'unit tests?|unit testing|integration tests?|\bjest\b|pytest|junit|\btdd\b|test automation|test.driven'
+"Agile" = 'agile|scrum'
+"Android" = 'android'
+"iOS" = '\bios\b'
+"React Native" = 'react native'
+"Flutter" = 'flutter'
+"LLM/GenAI" = '\bllm\b|generative ai|genai|openai|langchain'

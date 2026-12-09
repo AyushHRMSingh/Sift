@@ -85,11 +85,22 @@ Everything lives in `.env` (see [`.env.example`](.env.example)). All variables a
 | `PUBLIC_URL` | unset | Your real address. Enables the forged-Host check and links in Discord messages. |
 | `DATA_DIR` | `./data` | SQLite database and secrets. Back up by copying the folder. |
 | `DISCORD_WEBHOOK_URL` | unset | Server Settings → Integrations → Webhooks. |
-| `REMINDER_TIMES`, `REMINDER_TZ` | `18:30,20:30`, `Asia/Kolkata` | When the Discord digest goes out. |
+| `REMINDER_TIMES`, `REMINDER_TZ` | `18:30,20:30`, region's timezone | When the Discord digest goes out. |
+| `FIELDS` | `software` | Career field packs, comma separated. See [Packs](#-packs). |
+| `REGION` | `india` | Country pack. See [Packs](#-packs). |
 | `STALE_DAYS` | `30` | Hide jobs posted longer ago from the swipe queue. |
 | `SCRAPE_PROXIES` | unset | Comma-separated proxies; helps when LinkedIn rate-limits your IP. |
 | `SECURE_COOKIES` | `1` | Set `0` only for plain-http local testing. |
 | `SINKS` | unset | Export plugins, for example `jsonl`. |
+
+### 🧩 Packs
+
+Everything specific to a career field or a country lives in TOML files, not code:
+
+- **Field packs** (`jobfinder/packs/fields/`): skills to look for, which job titles to keep, resume link checks, default searches.
+- **Region packs** (`jobfinder/packs/regions/`): cities, job boards, currency and salary rules, timezone.
+
+To add your own, copy `software.toml` or `india.toml` into `data/packs/fields/` or `data/packs/regions/`, edit it, and set `FIELDS` / `REGION`. Several fields can be combined: `FIELDS=software,data`.
 
 <details>
 <summary><b>🧹 Resetting your data</b></summary>
@@ -135,6 +146,7 @@ Built for a single user on a public URL.
 ```
 jobfinder/
 ├── web/          routes, templates, auth, scheduler
+├── packs/        field and region packs (TOML)
 ├── scan.py       scraping via JobSpy
 ├── store.py      SQLite storage
 ├── skills.py  experience.py  matching.py  resume_check.py   analysis

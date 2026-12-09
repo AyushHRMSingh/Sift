@@ -1,0 +1,33 @@
+# Region pack: India. Copy this file to make a pack for another country.
+
+name = "India"
+timezone = "Asia/Kolkata"          # default for the Discord digest (REMINDER_TZ overrides)
+
+# JobSpy search parameters. {city} and {term} are filled in per search.
+location = "{city}, India"
+google_term = "{term} jobs near {city}, India since last week"
+indeed_country = "India"
+
+# Job boards offered on the Scan page; `default_sites` are ticked on a fresh install.
+sites = ["indeed", "linkedin", "naukri", "google"]
+default_sites = ["indeed", "linkedin"]
+
+# Resume education lines are recognised by these degree names (regex).
+degree_pattern = '\b(b\.?\s?tech|b\.?\s?e\b|bca|mca|m\.?\s?tech|b\.?\s?sc|m\.?\s?sc|b\.?\s?com|bachelor|master|mba|diploma|12th|hsc|10th|ssc)\b'
+
+# City name -> spellings that count as that city in a job's location. Order is the order shown.
+default_cities = ["Bangalore", "Mumbai", "Pune"]
+
+[cities]
+"Bangalore" = ["bangalore", "bengaluru"]
+"Mumbai" = ["mumbai", "navi mumbai", "thane"]
+"Pune" = ["pune"]
+
+[salary]
+currency = "INR"                    # postings in other currencies are left out of pay analysis
+monthly_below = 200_000             # figures with no pay period: values under this are taken as monthly
+annual_min = 100_000                # annual figures outside this range are treated as junk
+annual_max = 20_000_000
+unit = 100_000                      # display: annual / unit, rounded to 1 decimal...
+unit_label = "LPA"                  # ...followed by this label (lakhs per annum)
+symbol = "₹"                        # shown before amounts in this currency

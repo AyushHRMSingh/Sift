@@ -29,7 +29,7 @@ PASSWORD_HASH = os.environ.get("APP_PASSWORD_HASH", "")   # preferred over APP_P
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")            # used for links in alerts
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 REMINDER_TIMES = [t.strip() for t in os.environ.get("REMINDER_TIMES", "18:30,20:30").split(",") if t.strip()]
-REMINDER_TZ = os.environ.get("REMINDER_TZ", "Asia/Kolkata")
+REMINDER_TZ = os.environ.get("REMINDER_TZ", "")                     # empty: the region pack's timezone
 STALE_DAYS = int(os.environ.get("STALE_DAYS", 30))                    # hide swipe/alert candidates posted longer ago
 PROXIES = [p.strip() for p in os.environ.get("SCRAPE_PROXIES", "").split(",") if p.strip()]  # user:pass@host:port
 
@@ -60,10 +60,6 @@ def password() -> str:
 DEFAULT_SCAN = {
     "enabled": True,
     "interval_hours": 1,
-    "queries": ["software engineer fresher", "software developer", "SDE 1", "junior developer",
-                "full stack developer", "python developer"],
-    "cities": ["Bangalore", "Mumbai", "Pune"],
-    "sites": ["indeed", "linkedin"],
     "results": 30,
     "days": 7,          # lookback for the first/manual scan; scheduled runs only look back since the last scan
     "full_descriptions": True,

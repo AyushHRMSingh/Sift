@@ -37,7 +37,7 @@
   <p class="mut small num" style="margin:14px 0">
     {% if job.exp_min is not none %}{{ '%g'|format(job.exp_min) }}-{{ '%g'|format(job.exp_max) }} yrs experience{% endif %}
     {% if job.date_posted %}&nbsp;&nbsp;Posted {{ job.date_posted[:10] }}{% endif %}
-    {% if job.min_amount and job.min_amount != 'None' %}&nbsp;&nbsp;{{ job.min_amount|money }}-{{ job.max_amount|money }} {{ job.currency or '' }}{% endif %}
+    {% set pay = job|pay %}{% if pay %}&nbsp;&nbsp;<span class="pay">{{ pay }}</span>{% endif %}
   </p>
   <div>
     {% for s in job.have %}<span class="tag">{{ s }}</span>{% endfor %}

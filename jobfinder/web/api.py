@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from .. import matching, sinks, store
 from . import auth, security
-from .filters import plain
+from .filters import pay, plain
 
 router = APIRouter(prefix="/api")
 ACTIONS = {"save": "saved", "research": "research", "pass": "rejected"}
@@ -25,6 +25,7 @@ def _job(j: dict, row, prof) -> dict:
         "site": j["site"], "posted": str(j["date_posted"])[:10] if _val(j["date_posted"]) else None,
         "exp_min": _val(j["exp_min"]), "exp_max": _val(j["exp_max"]),
         "pay": [_val(j["min_amount"]), _val(j["max_amount"]), _val(j["currency"])],
+        "pay_interval": _val(j.get("interval")), "pay_text": pay(j) or None,
         "skills": j["skills"], "have": [s for s in j["skills"] if s in prof.skills],
         "missing": list(row["missing"]), "match": _val(row["match_%"]) if pd.notna(row["match_%"]) else None,
         "description": plain(j["description"] or ""),

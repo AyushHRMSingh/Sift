@@ -14,7 +14,7 @@
 <div class="card">
   <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
     <div class="grow"><div style="font-weight:500">{{ j.title }}</div>
-      <div class="mut small">{{ j.company }} &middot; {{ j.search_city }}{% if j.date_posted|string != 'NaT' %} &middot; {{ j.date_posted|date }}{% endif %}</div></div>
+      <div class="mut small">{{ j.company }} &middot; {{ j.search_city }}{% if j.date_posted|string != 'NaT' %} &middot; {{ j.date_posted|date }}{% endif %}{% set pay = j|pay %}{% if pay %} &middot; <span class="pay">{{ pay }}</span>{% endif %}</div></div>
     {% if j['match_%'] == j['match_%'] and j['match_%'] is not none %}<div class="num" style="font:400 1.5rem/1 ui-serif,'New York',Georgia,serif">{{ j['match_%']|int }}<span class="mut small">%</span></div>{% endif %}
   </div>
   {% if j.missing %}<div style="margin-top:8px">{% for s in j.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}</div>{% endif %}

@@ -5,8 +5,8 @@ import io
 import re
 from collections import Counter
 
-from . import skills as skillmod
-from .experience import RANGE, ROLE_WORDS
+from . import packs, skills as skillmod
+from .experience import RANGE, role_words
 
 MAX_PAGES = 5
 
@@ -22,8 +22,6 @@ _HEAD = {k: re.compile(v) for k, v in {
 }.items()}
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE = re.compile(r"\(?\+?\d[\d\s().-]{8,16}\d")
-DEGREE = re.compile(r"\b(b\.?\s?tech|b\.?\s?e\b|bca|mca|m\.?\s?tech|b\.?\s?sc|m\.?\s?sc|b\.?\s?com|bachelor|master|mba|"
-                    r"diploma|12th|hsc|10th|ssc)\b", re.I)
 BULLET = re.compile(r"^[•●▪◦‣▸►·*\-–]\s*")
 VERBS = set("""built developed designed implemented created led managed optimized optimised reduced improved deployed
 automated integrated migrated tested wrote launched delivered collaborated analyzed analysed architected refactored
@@ -92,7 +90,7 @@ def _sections(lines: list[str]) -> tuple[dict[str, list[str]], list[str]]:
 
 def _split_role(s: str) -> tuple[str | None, str | None]:
     parts = [p.strip() for p in re.split(r"\s+[|@–—-]\s+|,\s+|\s+at\s+", s) if p.strip()]
-    title = next((p for p in parts if re.search(ROLE_WORDS, p, re.I)), None)
+    title = next((p for p in parts if re.search(role_words(), p, re.I)), None)
     return title, next((p for p in parts if p != title), None)
 
 
@@ -155,17 +153,19 @@ def analyse(doc: dict) -> dict:
                "phone": next((m.group(0).strip() for m in PHONE.finditer(top + " " + " ".join(secs["top"]))
                               if 10 <= len(re.sub(r"\D", "", m.group(0))) <= 13), None)}
     blob = text + " " + " ".join(doc["links"])
-    contact["linkedin"] = bool(re.search(r"linkedin\.com/in/", blob, re.I))
-    contact["github"] = bool(re.search(r"github\.com/[\w-]+", blob, re.I))
+    links = packs.active().field.resume_links
+    for link in links:
+        contact[link["name"]] = bool(re.search(link["pattern"], blob, re.I))
     first = re.sub(r"\s+", " ", lines[0]) if lines else ""
     name = first if 2 <= len(first.split()) <= 4 and re.fullmatch(r"[A-Za-z][A-Za-z .'-]+", first) else None
     exp = _experience(secs.get("experience", []))
     edu = [{"line": ln[:110], "year": (re.findall(r"(?:19|20)\d\d", ln) or [None])[-1]}
-           for ln in secs.get("education", []) if DEGREE.search(ln)]
+           for ln in secs.get("education", []) if packs.active().region.degree_re.search(ln)]
     found_skills = sorted(skillmod.extract(text))
     points = _bullets(secs.get("experience", []) + secs.get("projects", []))
     parsed = {"name": name, "contact": contact, "sections": [k for k in secs if k != "top" and secs[k]],
-              "experience": exp, "education": edu, "skills": found_skills, "bullets": len(points)}
+              "experience": exp, "education": edu, "skills": found_skills, "bullets": len(points),
+              "links": [link["label"] for link in links if contact[link["name"]]]}
 
     # ---- does it parse?
     if words < 40:
@@ -197,10 +197,9 @@ def analyse(doc: dict) -> dict:
         n(_f("warn", "parse", "No phone number found.", "Add it as plain text at the top."))
     if not name:
         n(_f("warn", "parse", "Could not tell which line is your name.", "Put just your name on the first line."))
-    if not contact["github"]:
-        n(_f("warn", "parse", "No GitHub link for a developer resume.", "Add your GitHub profile URL as visible text."))
-    if not contact["linkedin"]:
-        n(_f("warn", "parse", "No LinkedIn link.", "Add your LinkedIn URL as visible text."))
+    for link in links:
+        if not contact[link["name"]]:
+            n(_f("warn", "parse", link["missing"], link.get("fix", "")))
     forms = [k for k, rx in DATE_FORMS.items() if rx.search(text)]
     if len(forms) > 1:
         n(_f("warn", "parse", "Dates use mixed formats (" + ", ".join(forms) + ").", "Use one format everywhere, e.g. 'Jun 2023 – Aug 2024'."))

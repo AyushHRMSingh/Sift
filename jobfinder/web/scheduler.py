@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .. import matching, settings, sinks, store
+from .. import matching, packs, settings, sinks, store
 from ..scan import run_scan
 
 log = logging.getLogger("jobfinder.scheduler")
@@ -14,7 +14,7 @@ state = {"running": False, "message": "idle", "progress": 0.0}
 
 
 def get_config(con) -> dict:
-    return {**settings.DEFAULT_SCAN, **(store.get_kv(con, "scan_config", {}) or {})}
+    return {**settings.DEFAULT_SCAN, **packs.active().scan_defaults(), **(store.get_kv(con, "scan_config", {}) or {})}
 
 
 def configured(con) -> bool:
@@ -113,12 +113,16 @@ def send_reminders(con, now: datetime) -> list[str]:
     return slots if counts["saved"] or counts["queue"] else []
 
 
+def reminder_tz() -> str:
+    return settings.REMINDER_TZ or packs.active().region.timezone
+
+
 async def reminder_loop():
     """Runs apart from the scan loop so a long scan can't make it miss a slot."""
     try:
-        tz = ZoneInfo(settings.REMINDER_TZ)
+        tz = ZoneInfo(reminder_tz())
     except Exception:
-        log.error("bad REMINDER_TZ %r; reminders disabled", settings.REMINDER_TZ)
+        log.error("bad REMINDER_TZ %r; reminders disabled", reminder_tz())
         return
     while True:
         try:

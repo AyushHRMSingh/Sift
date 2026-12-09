@@ -42,7 +42,7 @@
     <tr><th style="width:110px">Name</th><td>{{ p.name or '—' }}</td></tr>
     <tr><th>Email</th><td>{{ p.contact.email or '—' }}</td></tr>
     <tr><th>Phone</th><td>{{ p.contact.phone or '—' }}</td></tr>
-    <tr><th>Links</th><td>{{ 'LinkedIn' if p.contact.linkedin else '' }}{{ ', ' if p.contact.linkedin and p.contact.github else '' }}{{ 'GitHub' if p.contact.github else '' }}{{ '—' if not (p.contact.linkedin or p.contact.github) }}</td></tr>
+    <tr><th>Links</th><td>{{ p.links|join(', ') or '—' }}</td></tr>
     <tr><th>Sections</th><td>{{ p.sections|join(', ') or '—' }}</td></tr>
     <tr><th>Roles</th><td>{% for e in p.experience %}<div>{{ e.title or '?' }} <span class="mut">at</span> {{ e.company or '?' }} <span class="mut">({{ e['from'] }} – {{ e.to }})</span></div>{% else %}—{% endfor %}</td></tr>
     <tr><th>Education</th><td>{% for e in p.education %}<div>{{ e.line }}</div>{% else %}—{% endfor %}</td></tr>

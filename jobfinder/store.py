@@ -12,7 +12,7 @@ from .skills import extract
 
 DB_PATH = settings.DATA_DIR / "jobs.db"
 COLS = ["job_url", "title", "company", "location", "site", "date_posted", "job_type", "job_level",
-        "min_amount", "max_amount", "currency", "description", "search_city", "search_term"]
+        "min_amount", "max_amount", "currency", "interval", "description", "search_city", "search_term"]
 STATUSES = ("new", "saved", "research", "applied", "rejected")
 MIN_DESC = 50  # shorter descriptions are stubs and are left out of skill statistics
 
@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK (id=1), resume_
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 """
 # columns added after the first version; ALTERed in if missing
-MIGRATIONS = {"jobs": {"skills": "TEXT", "exp_min": "REAL", "exp_max": "REAL", "swiped_at": "TEXT", "notified": "TEXT", "dupkey": "TEXT"},
+MIGRATIONS = {"jobs": {"skills": "TEXT", "exp_min": "REAL", "exp_max": "REAL", "swiped_at": "TEXT", "notified": "TEXT", "dupkey": "TEXT",
+                       "interval": "TEXT"},
               "scans": {"errors": "TEXT"}}
 
 
@@ -75,9 +76,8 @@ def _derived(title, description) -> tuple[str, float | None, float | None]:
 
 def backfill(con: sqlite3.Connection) -> int:
     """Compute skills/experience for new rows, and recompute everything when the skill dictionary changed."""
-    import hashlib
-    from .skills import SKILLS
-    version = hashlib.md5(json.dumps(SKILLS, sort_keys=True).encode()).hexdigest()
+    from . import packs
+    version = packs.active().version
     if get_kv(con, "skills_version") != version:
         con.execute("UPDATE jobs SET skills=NULL")
         set_kv(con, "skills_version", version)
@@ -89,6 +89,18 @@ def backfill(con: sqlite3.Connection) -> int:
         con.execute("UPDATE jobs SET skills=?, exp_min=?, exp_max=? WHERE job_url=?", (*_derived(title, desc), url))
     con.commit()
     return len(rows)
+
+
+PAY_COLS = ("min_amount", "max_amount", "currency", "interval")
+
+
+def _fill_pay(con: sqlite3.Connection, url: str, rec: dict) -> None:
+    """Give a stored job the salary from this sighting if it has none yet (boards differ in what they show)."""
+    if rec.get("min_amount") is None and rec.get("max_amount") is None:
+        return
+    con.execute(f"UPDATE jobs SET {', '.join(f'{c}=?' for c in PAY_COLS)} "
+                "WHERE job_url=? AND min_amount IS NULL AND max_amount IS NULL",
+                (*(rec.get(c) for c in PAY_COLS), url))
 
 
 def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
@@ -104,6 +116,7 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
             twin = con.execute("SELECT job_url, LENGTH(COALESCE(description,'')) FROM jobs WHERE dupkey=?", (key,)).fetchone()
             if twin:  # same job from another board: keep one row, prefer the fuller description
                 con.execute("UPDATE jobs SET last_seen=? WHERE job_url=?", (ts, twin[0]))
+                _fill_pay(con, twin[0], rec)
                 if len(rec.get("description") or "") > twin[1]:
                     sk, lo, hi = _derived(rec["title"], rec["description"])
                     con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=? WHERE job_url=?",
@@ -113,7 +126,9 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
             con.execute(f"INSERT INTO jobs ({', '.join(COLS)}, first_seen, last_seen, skills, exp_min, exp_max, dupkey) "
                         f"VALUES ({', '.join('?' * len(COLS))}, ?, ?, ?, ?, ?, ?)", [*rec.values(), ts, ts, sk, lo, hi, key])
             added += 1
-        elif rec.get("description"):
+            continue
+        _fill_pay(con, rec["job_url"], rec)
+        if rec.get("description"):
             had = con.execute("SELECT COALESCE(description,'') FROM jobs WHERE job_url=?", (rec["job_url"],)).fetchone()[0]
             if not had:
                 sk, lo, hi = _derived(rec["title"], rec["description"])

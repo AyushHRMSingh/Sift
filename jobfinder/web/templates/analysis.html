@@ -40,9 +40,9 @@
 
 <h3>Pay</h3>
 {% if a.pay %}
-<p class="mut small" style="margin-top:0">Median advertised {{ (a.salary_median / 100000)|round(1) }} LPA across {{ a.n_salary }} postings with a salary. Skills below pay more than that median.</p>
+<p class="mut small" style="margin-top:0">Median advertised {{ a.salary_median_text }} across {{ a.n_salary }} postings with a salary. Skills below pay more than that median.</p>
 <table><tr><th>Skill</th><th class="num">Median</th><th class="num">Postings</th><th class="num">Vs overall</th></tr>
-{% for r in a.pay %}<tr><td>{{ r.skill }}{% if r.have %} <span class="mut small">have</span>{% endif %}</td><td class="num">{{ (r.median / 100000)|round(1) }} LPA</td><td class="num mut">{{ r.jobs }}</td><td class="num">{{ '%+d'|format(r.vs) }}%</td></tr>{% endfor %}</table>
+{% for r in a.pay %}<tr><td>{{ r.skill }}{% if r.have %} <span class="mut small">have</span>{% endif %}</td><td class="num">{{ r.text }}</td><td class="num mut">{{ r.jobs }}</td><td class="num">{{ '%+d'|format(r.vs) }}%</td></tr>{% endfor %}</table>
 {% else %}<p class="mut small">Only {{ a.n_salary }} postings list a salary; need 15 for a reliable comparison.</p>{% endif %}
 
 {% if a.queries %}

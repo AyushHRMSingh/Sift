@@ -1,11 +1,17 @@
 import re
 from datetime import date
 
+from . import packs
+
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 _M = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 RANGE = re.compile(rf"{_M}\s+(\d{{4}})\s*[-–—]\s*(?:{_M}\s+(\d{{4}})|(present|current|now|ongoing))", re.I)
-ROLE_WORDS = r"(intern|engineer|developer|sde|analyst|programmer|trainee|consultant|architect|lead|manager|designer)"
+
+
+def role_words() -> str:
+    """Regex group of words that mark a resume line as a job title (from the active field packs)."""
+    return packs.active().field.role_words
 
 
 def normalize(text: str) -> str:
@@ -32,7 +38,7 @@ def parse_experience(text: str, today: date | None = None) -> dict:
         tail = t[m.end():m.end() + 120]
         tail = re.sub(r"^\s*\(\d+\s*months?\)\s*", "", tail, flags=re.I)
         title = re.split(r"[|●•]", tail)[0].strip()
-        if re.search(ROLE_WORDS, title, re.I) and len(title) < 80:
+        if re.search(role_words(), title, re.I) and len(title) < 80:
             roles.append({"title": title, "from": re.split(r"\s*[-–—]\s*", m.group(0))[0],
                           "to": "present" if m.group(5) else f"{m.group(3)} {m.group(4)}"})
     months, last = 0, None

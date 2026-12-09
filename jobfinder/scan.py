@@ -4,17 +4,20 @@ from typing import Callable
 import pandas as pd
 from jobspy import scrape_jobs
 
-from . import settings, store
-from .config import DEV_RE, SENIOR_RE, city_matches
+from . import packs, settings, store
 
 
 def clean(df: pd.DataFrame, city: str, term: str) -> pd.DataFrame:
     """Local relevance filter: right city, dev title, not senior."""
     if df is None or df.empty:
         return pd.DataFrame()
+    ctx = packs.active()
     t = df["title"].fillna("")
-    df = df[t.str.contains(DEV_RE) & ~t.str.contains(SENIOR_RE)]
-    df = df[df["location"].map(lambda l: city_matches(l, city))].copy()
+    keep = t.str.contains(ctx.field.title_include)
+    if ctx.field.title_exclude is not None:
+        keep &= ~t.str.contains(ctx.field.title_exclude)
+    df = df[keep]
+    df = df[df["location"].map(lambda l: ctx.region.city_matches(l, city))].copy()
     df["search_city"], df["search_term"] = city, term
     return df
 
@@ -25,6 +28,7 @@ def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=2.0,
     con = store.connect()
     scan_id = con.execute("INSERT INTO scans (started) VALUES (?)", (store.now(),)).lastrowid
     con.commit()
+    region = packs.active().region
     jobs = [(q, c) for q in queries for c in cities]
     added = seen = 0
     errors = []
@@ -33,9 +37,9 @@ def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=2.0,
             progress(f"{term} · {city}", i / len(jobs))
         try:
             df = scrape_jobs(site_name=list(sites), search_term=term,
-                             google_search_term=f"{term} jobs near {city}, India since last week",
-                             location=f"{city}, India", results_wanted=n, hours_old=max(1, int(days * 24)),
-                             country_indeed="India", fetch_description=full, verbose=0,
+                             google_search_term=region.google_term.format(term=term, city=city),
+                             location=region.location.format(term=term, city=city), results_wanted=n,
+                             hours_old=max(1, int(days * 24)), country_indeed=region.indeed_country, fetch_description=full, verbose=0,
                              proxies=settings.PROXIES or None)
             df = clean(df, city, term)
             seen += len(df)

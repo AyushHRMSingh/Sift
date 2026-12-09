@@ -4,11 +4,13 @@ from statistics import median
 
 import pandas as pd
 
+from . import packs
+
 STRONG = 60          # match % that counts as a real fit
 MIN_TREND_JOBS = 30  # jobs needed in each week before trends are shown
 MIN_GROUP = 15       # jobs needed per group for the level comparison
 MIN_SALARIES = 15
-ROW_COLS = ("skills", "exp_min", "search_city", "search_term", "min_amount", "currency")
+ROW_COLS = ("skills", "exp_min", "search_city", "search_term", "min_amount", "currency", "interval")
 
 
 def _share(rows: list[list[str]]) -> dict[str, float]:
@@ -17,16 +19,8 @@ def _share(rows: list[list[str]]) -> dict[str, float]:
     return {k: v / n for k, v in c.items()}
 
 
-def _annual_inr(row) -> float | None:
-    """Salary figures arrive without a period; INR values under 2 lakh are monthly."""
-    try:
-        v = float(row["min_amount"])
-    except (TypeError, ValueError):
-        return None
-    if (row.get("currency") or "INR") != "INR":
-        return None
-    v = v * 12 if v < 200_000 else v
-    return v if 100_000 <= v <= 20_000_000 else None
+def _annual(row) -> float | None:
+    return packs.active().region.annual_salary(row.get("min_amount"), row.get("currency"), row.get("interval"))
 
 
 def _match(skills: set[str], have: set[str], bonus: int = 0) -> float:
@@ -92,7 +86,7 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
         out["level_note"] = f"Only {len(hi)} postings ask for 3+ years and {len(lo)} for 0-1; need {MIN_GROUP} of each."
 
     # salary
-    sal = [(r, _annual_inr(r)) for r in rows]
+    sal = [(r, _annual(r)) for r in rows]
     sal = [(r, v) for r, v in sal if v]
     out["n_salary"] = len(sal)
     if len(sal) >= MIN_SALARIES:
@@ -102,7 +96,9 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
             for s in r["skillset"]:
                 by.setdefault(s, []).append(v)
         out["salary_median"] = base
+        out["salary_median_text"] = packs.active().region.salary_text(base)
         out["pay"] = sorted([{"skill": k, "median": median(v), "jobs": len(v), "vs": round((median(v) / base - 1) * 100),
+                              "text": packs.active().region.salary_text(median(v)),
                               "have": k in have} for k, v in by.items() if len(v) >= 4], key=lambda m: -m["vs"])[:8]
 
     # your fit
@@ -141,7 +137,8 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
                         f"more jobs to a {STRONG}%+ match.")
         if out["fit"]["too_senior"] > 0.3 * len(scored):
             tips.append(f"{out['fit']['too_senior']} of {len(scored)} postings ask for more experience than you have. "
-                        "Prefer 'fresher', 'graduate' and 'SDE 1' searches over generic ones.")
+                        + (f"Prefer {packs.active().field.entry_queries_hint} searches over generic ones."
+                           if packs.active().field.entry_queries_hint else "Prefer entry-level searches over generic ones."))
         weak = [q for q in out["queries"] if q["found"] >= 10 and q["rate"] < 0.5 * (100 * out["fit"]["strong"] / max(out["fit"]["eligible"], 1))]
         if weak:
             tips.append("Low-yield searches you could drop: " + ", ".join(q["term"] for q in weak[:3]) + ".")

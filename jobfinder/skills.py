@@ -3,34 +3,28 @@ from collections import Counter
 
 import pandas as pd
 
-# canonical name -> regex (word-boundary aware; handles c++, c#, .net, node.js)
-SKILLS = {
-    "Python": r"python", "Java": r"java(?!\s*script)", "JavaScript": r"javascript|\bjs\b|ecmascript",
-    "TypeScript": r"typescript", "C++": r"c\+\+", "C#": r"c#", "Go": r"\bgolang\b|\bgo\s+(?:lang|developer|programming)",
-    "Kotlin": r"kotlin", "Swift": r"\bswift\b", "PHP": r"\bphp\b", "Ruby": r"\bruby\b",
-    "React": r"react(?:\.?js)?\b", "Angular": r"angular", "Vue": r"\bvue(?:\.?js)?\b", "Next.js": r"next\.?js",
-    "Node.js": r"node(?:\.?js)?\b", "Express": r"express\.?js|(?:node\w*|nest\w*)\s*[/,&(]\s*express\b|\bexpress\s+(?:framework|server|api|app)", "Django": r"django", "Flask": r"flask",
-    "FastAPI": r"fastapi", "Spring Boot": r"spring\s*(?:boot|framework|mvc|cloud|security|data)|(?:java|hibernate)\s*[/,&(]\s*spring\b|\bspring\s*[/,]\s*hibernate", ".NET": r"\.net\b|asp\.net",
-    "HTML/CSS": r"\bhtml5?\b|\bcss3?\b", "Tailwind": r"tailwind", "Redux": r"redux",
-    "SQL": r"\bsql\b|mysql|postgres(?:ql)?|oracle db|mssql", "PostgreSQL": r"postgres",
-    "MongoDB": r"mongo(?:db)?", "Redis": r"redis", "Kafka": r"kafka", "Elasticsearch": r"elasticsearch|opensearch",
-    "AWS": r"\baws\b|amazon web services", "Azure": r"azure", "GCP": r"\bgcp\b|google cloud",
-    "Docker": r"docker", "Kubernetes": r"kubernetes|\bk8s\b", "Terraform": r"terraform",
-    "CI/CD": r"ci/cd|\bci\b.{0,3}\bcd\b|jenkins|github actions|gitlab ci", "Linux": r"linux|unix",
-    "Git": r"\bgit\b|github|gitlab|bitbucket", "REST APIs": r"restful|rest\s*apis?|rest\s*(?:web\s*)?services?|\brest\s*/\s*soap",
-    "GraphQL": r"graphql", "Microservices": r"microservices?", "System Design": r"system design|low.level design|hld|lld",
-    "DSA": r"data structures?|algorithms?|\bdsa\b", "OOP": r"\boop\b|object.oriented",
-    "Machine Learning": r"machine learning|\bml\b|deep learning|\bnlp\b", "Pandas/NumPy": r"pandas|numpy",
-    "Spark": r"\bspark\b|pyspark", "Airflow": r"airflow", "Selenium": r"selenium", "Testing": r"unit tests?|unit testing|integration tests?|\bjest\b|pytest|junit|\btdd\b|test automation|test.driven",
-    "Agile": r"agile|scrum", "Android": r"android", "iOS": r"\bios\b", "React Native": r"react native",
-    "Flutter": r"flutter", "LLM/GenAI": r"\bllm\b|generative ai|genai|openai|langchain",
-}
-_COMPILED = {k: re.compile(v, re.I) for k, v in SKILLS.items()}
+from . import packs
+
+_cache: tuple[str, dict[str, re.Pattern]] | None = None
+
+
+def __getattr__(name):
+    if name == "SKILLS":  # skill name -> regex, from the active field packs
+        return packs.active().field.skills
+    raise AttributeError(name)
+
+
+def _compiled() -> dict[str, re.Pattern]:
+    global _cache
+    ctx = packs.active()
+    if _cache is None or _cache[0] != ctx.version:
+        _cache = (ctx.version, {k: re.compile(v, re.I) for k, v in ctx.field.skills.items()})
+    return _cache[1]
 
 
 def extract(text: str) -> set[str]:
     text = text or ""
-    return {k for k, rx in _COMPILED.items() if rx.search(text)}
+    return {k for k, rx in _compiled().items() if rx.search(text)}
 
 
 def add_skills(df: pd.DataFrame) -> pd.DataFrame:
