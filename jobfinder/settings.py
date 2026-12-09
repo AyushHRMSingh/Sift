@@ -59,8 +59,11 @@ def password() -> str:
 
 DEFAULT_SCAN = {
     "enabled": True,
-    "interval_hours": 1,
+    "interval_hours": 2,
     "results": 30,
     "days": 7,          # lookback for the first/manual scan; scheduled runs only look back since the last scan
     "full_descriptions": True,
+    "pause_seconds": 20,         # between searches, +-50% jitter; LinkedIn blocks bursts
+    "retries": 3,                # extra rounds for searches a board refused
+    "retry_wait_minutes": 20,    # wait before each retry round
 }

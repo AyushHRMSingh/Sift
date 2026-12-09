@@ -41,7 +41,8 @@ def run_now(manual: bool = False) -> bool:
             days = min(days, max(hours + 2, 6) / 24)  # only look back since the last scan, plus slack
         state.update(running=True, message="starting", progress=0.0)
         res = run_scan(cfg["queries"], cfg["cities"], cfg["sites"], cfg["results"], days,
-                       cfg["full_descriptions"],
+                       cfg["full_descriptions"], pause=cfg["pause_seconds"], retries=int(cfg["retries"]),
+                       retry_wait=cfg["retry_wait_minutes"] * 60,
                        progress=lambda msg, f: state.update(message=msg, progress=f))
         log.info("scan done: %s", {k: v for k, v in res.items() if k != "errors"})
         return True
@@ -60,7 +61,7 @@ def due(con) -> bool:
         return False
     last = store.last_scan(con)
     if not last or not last["finished"]:
-        return not last or (datetime.now(timezone.utc) - _parse(last["started"])).total_seconds() > 4 * 3600
+        return not last or (datetime.now(timezone.utc) - _parse(last["started"])).total_seconds() > 8 * 3600  # crashed mid-scan; retries can keep a healthy one going for hours
     elapsed = (datetime.now(timezone.utc) - _parse(last["finished"])).total_seconds()
     return elapsed >= cfg["interval_hours"] * 3600
 

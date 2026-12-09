@@ -12,6 +12,8 @@ class Profile:
         override = store.get_kv(con, "years")
         parsed = self.experience["years"] if self.experience else None
         self.years = override if override is not None else parsed
+        # with full descriptions on, LinkedIn jobs whose description is still being refetched wait off the queue
+        self.await_desc = (store.get_kv(con, "scan_config", {}) or {}).get("full_descriptions", True)
 
 
 def posted_day(df: pd.DataFrame) -> pd.Series:
@@ -28,6 +30,10 @@ def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> 
             df = df[df["_day"] >= pd.Timestamp.now("UTC").tz_localize(None).normalize() - pd.Timedelta(days=settings.STALE_DAYS)]
     else:
         df = df.assign(_day=pd.Series(dtype="datetime64[ns]"))
+    if getattr(profile, "await_desc", False) and len(df) and "desc_tries" in df:
+        from .descriptions import MAX_TRIES
+        waiting = (df["site"] == "linkedin") & ~df["has_desc"].astype(bool) & (df["desc_tries"].fillna(0) < MAX_TRIES)
+        df = df.loc[~waiting]
     df = skills.add_match(df, profile.skills, profile.years)
     if hide_senior_exp and profile.years is not None:
         df = df.loc[df["exp_ok"]]

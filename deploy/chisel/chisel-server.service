@@ -1,0 +1,36 @@
+# Hub on the Sift server: proxy machines connect in through the Cloudflare tunnel and each opens
+# one port on this server's loopback, which Sift uses as a scrape proxy. Install with:
+#   sudo cp deploy/chisel/chisel-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now chisel-server
+[Unit]
+Description=chisel hub for Sift scrape proxies
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+# users.json stays root-only; systemd hands the service a private copy (re-read on restart).
+LoadCredential=users.json:/etc/chisel/users.json
+# Loopback only: nginx (behind the Cloudflare tunnel) is the only way in.
+ExecStart=/usr/local/bin/chisel server --host 127.0.0.1 --port 9090 --reverse --authfile %d/users.json
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -368,13 +368,16 @@ async def scan_config(request: Request):
 
     cfg = {
         "enabled": f.get("enabled") == "on",
-        "interval_hours": num("interval_hours", 1, 0.25, 168),
+        "interval_hours": num("interval_hours", 2, 0.25, 168),
         "queries": list(dict.fromkeys(q[:80] for q in f.getlist("queries") + extra))[:20],
         "cities": [c for c in f.getlist("cities") if c in packs.active().region.cities],
         "sites": [s for s in f.getlist("sites") if s in packs.active().region.sites],
         "results": int(num("results", 30, 5, 100)),
         "days": int(num("days", 7, 1, 30)),
         "full_descriptions": f.get("full_descriptions") == "on",
+        "pause_seconds": num("pause_seconds", 20, 0, 300),
+        "retries": int(num("retries", 3, 0, 10)),
+        "retry_wait_minutes": num("retry_wait_minutes", 20, 1, 240),
     }
     con = store.connect()
     try:

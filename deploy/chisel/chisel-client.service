@@ -1,0 +1,36 @@
+# On each proxy machine: keeps a connection open to the hub and exposes this machine's
+# tinyproxy as one port on the Sift server. Settings live in /etc/chisel/client.env. Install with:
+#   sudo cp deploy/chisel/chisel-client.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now chisel-client
+[Unit]
+Description=chisel client: lend this machine's IP to Sift
+After=network-online.target tinyproxy.service
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+# AUTH=user:pass, HUB=https://proxy.example.com, PORT=8881 (read by systemd as root, before dropping privileges)
+EnvironmentFile=/etc/chisel/client.env
+# Retries forever with backoff by default, so reboots, IP changes and outages heal on their own.
+ExecStart=/usr/local/bin/chisel client --keepalive 25s ${HUB} R:127.0.0.1:${PORT}:127.0.0.1:8888
+Restart=always
+RestartSec=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

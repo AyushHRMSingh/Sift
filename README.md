@@ -83,6 +83,60 @@ sudo nginx -t && sudo systemctl reload nginx
 cloudflared tunnel --url http://localhost:48213
 ```
 
+### Extra scraping IPs (optional)
+
+LinkedIn rate-limits per IP. Other machines you control can lend Sift their IP, even with no static IP and no open ports: each keeps a connection open to a small hub ([chisel](https://github.com/jpillora/chisel)) on the Sift server, and that opens one local port per machine. Sift only ever talks to `127.0.0.1:<port>` and skips machines that are offline.
+
+```
+proxy machine: tinyproxy :8888 <- chisel client ==WebSocket==> proxy.example.com -> nginx -> chisel server
+                                                                Sift server: 127.0.0.1:8881 <- Sift
+```
+
+Files are in [`deploy/chisel/`](deploy/chisel). Each proxy machine gets its own name, password and port (`work` = 8881, the next 8882, …). Below, replace `proxy.example.com` with your hub hostname.
+
+**Both machines: install chisel** (use `arm64` instead of `amd64` if `uname -m` says `aarch64`):
+
+```bash
+cd /tmp && V=1.12.0 && curl -fLO https://github.com/jpillora/chisel/releases/download/v$V/chisel_${V}_linux_amd64.gz \
+  && curl -fLO https://github.com/jpillora/chisel/releases/download/v$V/chisel_${V}_checksums.txt \
+  && grep linux_amd64.gz chisel_${V}_checksums.txt | sha256sum -c \
+  && gunzip -f chisel_${V}_linux_amd64.gz && sudo install -m 755 chisel_${V}_linux_amd64 /usr/local/bin/chisel
+```
+
+**Sift server: the hub.** Make a password for the machine (copy it, the proxy machine needs it), then start the hub and its nginx site:
+
+```bash
+PW=$(openssl rand -hex 24) && echo "work password: $PW"
+sudo mkdir -p /etc/chisel && printf '{\n  "work:%s": ["^R:127\\\\.0\\\\.0\\\\.1:8881$"]\n}\n' "$PW" | sudo tee /etc/chisel/users.json >/dev/null && sudo chmod 600 /etc/chisel/users.json
+sudo cp deploy/chisel/chisel-server.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now chisel-server
+sed "s/__DOMAIN__/proxy.example.com/g" deploy/chisel/nginx-proxy.conf | sudo tee /etc/nginx/sites-available/sift-proxy
+sudo ln -s /etc/nginx/sites-available/sift-proxy /etc/nginx/sites-enabled/sift-proxy && sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then add `proxy.example.com` → `http://localhost:80` to your Cloudflare tunnel. Each user in `users.json` can only open its own port; to add a machine, add a line (`"name:password": ["^R:127\\.0\\.0\\.1:8882$"]`) and `sudo systemctl restart chisel-server`.
+
+**Proxy machine** (paste the password from above in place of `PASTE-PASSWORD`):
+
+```bash
+sudo apt install -y tinyproxy && sudo cp deploy/chisel/tinyproxy.conf /etc/tinyproxy/tinyproxy.conf && sudo systemctl restart tinyproxy
+sudo mkdir -p /etc/chisel && printf 'AUTH=work:%s\nHUB=https://proxy.example.com\nPORT=8881\n' 'PASTE-PASSWORD' | sudo tee /etc/chisel/client.env >/dev/null && sudo chmod 600 /etc/chisel/client.env
+sudo cp deploy/chisel/chisel-client.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now chisel-client
+```
+
+(`deploy/chisel/` means a clone of this repo; or copy those three files over.)
+
+**Check from the Sift server**, which should print the proxy machine's public IP, then add it to `.env` and restart:
+
+```bash
+curl -x http://127.0.0.1:8881 https://ifconfig.me
+```
+
+```
+SCRAPE_PROXIES=localhost,127.0.0.1:8881
+```
+
+`localhost` keeps the Sift server's own IP in the rotation. Logs: `journalctl -u chisel-server -f` on the hub, `journalctl -u chisel-client -f` on a proxy machine.
+
 <br>
 
 ## ⚙️ Configuration

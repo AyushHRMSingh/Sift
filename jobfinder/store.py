@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 """
 # columns added after the first version; ALTERed in if missing
 MIGRATIONS = {"jobs": {"skills": "TEXT", "exp_min": "REAL", "exp_max": "REAL", "swiped_at": "TEXT", "notified": "TEXT", "dupkey": "TEXT",
-                       "interval": "TEXT"},
+                       "interval": "TEXT", "desc_tries": "INTEGER"},
               "scans": {"errors": "TEXT"}}
 
 
@@ -138,11 +138,28 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
     return added
 
 
+def set_description(con: sqlite3.Connection, url: str, description: str | None) -> bool:
+    """Store a late-fetched description and recompute skills/experience from it.
+    A miss counts as a try, so a job that never yields one is eventually shown as it is."""
+    if not description or len(description) <= MIN_DESC:
+        con.execute("UPDATE jobs SET desc_tries=COALESCE(desc_tries,0)+1 WHERE job_url=?", (url,))
+        con.commit()
+        return False
+    title = con.execute("SELECT title FROM jobs WHERE job_url=?", (url,)).fetchone()
+    if not title:
+        return False
+    sk, lo, hi = _derived(title[0], description)
+    con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=?, desc_tries=COALESCE(desc_tries,0)+1 "
+                "WHERE job_url=?", (description, sk, lo, hi, url))
+    con.commit()
+    return True
+
+
 def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.DataFrame:
     """Jobs as a DataFrame with `skills` as a list and `has_desc` (a real description was captured).
     Skip descriptions unless you need the text: they are most of the database."""
     cols = "*" if description else ", ".join(c for c in COLS if c != "description") + \
-        ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey"
+        ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey, desc_tries"
     cols += f", LENGTH(COALESCE(description, '')) > {MIN_DESC} AS has_desc"
     where, args = "", []
     if status:

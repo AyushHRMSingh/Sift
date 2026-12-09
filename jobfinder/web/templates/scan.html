@@ -27,6 +27,9 @@
   <label>More terms (one per line)</label><textarea name="extra" rows="2"></textarea>
   <div class="row"><div><label>Results per search</label><input name="results" value="{{ cfg.results }}" style="width:100px"></div>
   <div><label>First-scan lookback (days)</label><input name="days" value="{{ cfg.days }}" style="width:100px"></div></div>
+  <div class="row"><div><label>Pause between searches (s)</label><input name="pause_seconds" value="{{ cfg.pause_seconds }}" style="width:100px"></div>
+  <div><label>Retry blocked searches (times)</label><input name="retries" value="{{ cfg.retries }}" style="width:100px"></div>
+  <div><label>Wait before retrying (min)</label><input name="retry_wait_minutes" value="{{ cfg.retry_wait_minutes }}" style="width:100px"></div></div>
   <label><input type="checkbox" name="full_descriptions" {{ 'checked' if cfg.full_descriptions }}> Fetch full descriptions (slower, needed for skills)</label>
   <p><button class="primary">Save settings</button></p>
 </form>
