@@ -55,15 +55,48 @@ def run_now(manual: bool = False) -> bool:
         _lock.release()
 
 
-def due(con) -> bool:
+def parse_times(text) -> list[str]:
+    """"6:00, 18:30" (or a list of such) -> ["06:00", "18:30"]; anything that isn't a valid HH:MM is dropped."""
+    if isinstance(text, (list, tuple)):
+        text = ",".join(map(str, text))
+    out = set()
+    for t in str(text or "").replace(" ", ",").split(","):
+        try:
+            h, m = map(int, t.strip().split(":"))
+        except ValueError:
+            continue
+        if 0 <= h < 24 and 0 <= m < 60:
+            out.add(f"{h:02d}:{m:02d}")
+    return sorted(out)
+
+
+def latest_slot(now: datetime, times: list[str]) -> datetime | None:
+    """The most recent scheduled time at or before `now` (today's, else yesterday's)."""
+    slots = []
+    for t in times:
+        h, m = map(int, t.split(":"))
+        for days_back in (0, 1):
+            slot = (now - timedelta(days=days_back)).replace(hour=h, minute=m, second=0, microsecond=0)
+            if slot <= now:
+                slots.append(slot)
+    return max(slots, default=None)
+
+
+def due(con, now: datetime | None = None) -> bool:
     cfg = get_config(con)
     if not cfg["enabled"] or not configured(con):
         return False
+    now = now or datetime.now(ZoneInfo(reminder_tz()))
     last = store.last_scan(con)
-    if not last or not last["finished"]:
-        return not last or (datetime.now(timezone.utc) - _parse(last["started"])).total_seconds() > 8 * 3600  # crashed mid-scan; retries can keep a healthy one going for hours
-    elapsed = (datetime.now(timezone.utc) - _parse(last["finished"])).total_seconds()
-    return elapsed >= cfg["interval_hours"] * 3600
+    if not last:
+        return True
+    if not last["finished"]:  # crashed mid-scan; retries can keep a healthy one going for hours
+        return (now - _parse(last["started"])).total_seconds() > 8 * 3600
+    times = parse_times(cfg.get("scan_times"))
+    if times:  # fixed times of day: run once per slot that passed since the last scan began
+        slot = latest_slot(now, times)
+        return slot is not None and slot > _parse(last["started"])
+    return (now - _parse(last["finished"])).total_seconds() >= cfg["interval_hours"] * 3600
 
 
 async def loop():

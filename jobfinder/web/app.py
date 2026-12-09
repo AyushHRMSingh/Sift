@@ -35,6 +35,12 @@ async def lifespan(app):
         settings.password()  # generate + print credentials on first run
     con = store.connect()
     store.backfill(con)
+    # Nothing can be scanning while we start, so an unfinished scan was cut off by a restart. Drop it,
+    # or it would count as still running and hold off the next scheduled scan for hours.
+    cut = con.execute("DELETE FROM scans WHERE finished IS NULL").rowcount
+    con.commit()
+    if cut:
+        logging.getLogger("jobfinder").info("dropped %d scan(s) interrupted by a restart; the scheduler will rerun", cut)
     removed = store.merge_duplicates(con)
     if removed:
         logging.getLogger("jobfinder").info("merged %d duplicate jobs", removed)
@@ -369,6 +375,7 @@ async def scan_config(request: Request):
     cfg = {
         "enabled": f.get("enabled") == "on",
         "interval_hours": num("interval_hours", 2, 0.25, 168),
+        "scan_times": scheduler.parse_times(f.get("scan_times")),
         "queries": list(dict.fromkeys(q[:80] for q in f.getlist("queries") + extra))[:20],
         "cities": [c for c in f.getlist("cities") if c in packs.active().region.cities],
         "sites": [s for s in f.getlist("sites") if s in packs.active().region.sites],

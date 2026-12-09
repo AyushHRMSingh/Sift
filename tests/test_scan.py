@@ -85,3 +85,36 @@ def test_live_proxies_drops_offline_ones_and_keeps_direct():
     assert proxies.live(["localhost", "127.0.0.1:8881", "u:p@127.0.0.1:8882"], check=check) == ["localhost", "127.0.0.1:8881"]
     assert proxies.live(["http://127.0.0.1:8882"], check=check) is None  # all down: go direct
     assert proxies._addr("http://user:pa:ss@host.example:3128") == ("host.example", 3128)
+
+
+def test_linkedin_searches_never_fetch_job_pages_but_other_boards_do():
+    from jobfinder.scan import _search
+    calls = []
+
+    def scrape(group, term, city, n, days, fetch, region, proxies):
+        calls.append((group, fetch))
+        return make_jobs({"site": group[0]}), ({"linkedin": "429"} if group == ["linkedin"] else {})
+
+    df, errors = _search("python", "Pune", ["linkedin", "indeed", "naukri"], 30, 7, True, None, scrape=scrape)
+    assert calls == [(["indeed", "naukri"], True), (["linkedin"], False)]
+    assert sorted(df["site"]) == ["indeed", "linkedin"] and errors == {"linkedin": "429"}
+
+
+def test_parse_times_cleans_input():
+    from jobfinder.web.scheduler import parse_times
+    assert parse_times("18:30, 6:00 bogus 25:00 06:00") == ["06:00", "18:30"]
+    assert parse_times("") == [] and parse_times(None) == [] and parse_times(["18:00", "6:00"]) == ["06:00", "18:00"]
+
+
+def test_fixed_times_run_once_per_slot(con):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from jobfinder.web import scheduler
+    tz = ZoneInfo("Asia/Kolkata")
+    at = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=tz)
+    store.set_kv(con, "scan_config", {"scan_times": ["06:00", "18:00"]})
+    con.execute("INSERT INTO scans (started, finished) VALUES (?, ?)", (at(9, 6, 0).isoformat(), at(9, 6, 40).isoformat()))
+    con.commit()
+    assert not scheduler.due(con, at(9, 12, 0))   # 06:00 slot already done
+    assert scheduler.due(con, at(9, 18, 1))       # 18:00 passed
+    assert scheduler.due(con, at(10, 2, 0))       # missed 18:00 yesterday (server was off): catch up once

@@ -60,6 +60,7 @@ def password() -> str:
 DEFAULT_SCAN = {
     "enabled": True,
     "interval_hours": 2,
+    "scan_times": [],            # fixed times of day ("HH:MM", region timezone); when set, interval_hours is unused
     "results": 30,
     "days": 7,          # lookback for the first/manual scan; scheduled runs only look back since the last scan
     "full_descriptions": True,

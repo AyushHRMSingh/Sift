@@ -159,3 +159,12 @@ def test_api_queue_swipe_and_stale_check(client):
     r = client.post("/api/swipe", json={"url": urls[0], "action": "undo", "held": urls}).json()
     assert r["stale"] == [urls[1]] and r["left"] == 1
     assert client.post("/api/swipe", json={"url": urls[0], "action": "bogus"}).status_code == 400
+
+
+def test_startup_drops_scan_cut_off_by_restart(con):
+    con.execute("INSERT INTO scans (started, finished) VALUES ('2026-12-01T00:00:00+00:00', '2026-12-01T00:10:00+00:00')")
+    con.execute("INSERT INTO scans (started) VALUES (?)", (store.now(),))
+    con.commit()
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    assert store.last_scan(con)["finished"] == "2026-12-01T00:10:00+00:00"

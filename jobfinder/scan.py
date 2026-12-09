@@ -24,14 +24,29 @@ def clean(df: pd.DataFrame, city: str, term: str) -> pd.DataFrame:
     return df
 
 
-def _search(term, city, sites, n, days, full, region, proxies=None) -> tuple[pd.DataFrame, dict]:
-    """One search. Returns the jobs and {site: error} for the boards that failed (usually blocked)."""
+def _scrape(sites, term, city, n, days, full, region, proxies) -> tuple[pd.DataFrame, dict]:
     df = scrape_jobs(site_name=list(sites), search_term=term,
                      google_search_term=region.google_term.format(term=term, city=city),
                      location=region.location.format(term=term, city=city), results_wanted=n,
                      hours_old=max(1, int(days * 24)), country_indeed=region.indeed_country, fetch_description=full, verbose=0,
                      proxies=proxies)
     return df, dict(df.attrs.get("errors") or {})
+
+
+def _search(term, city, sites, n, days, full, region, proxies=None, scrape=_scrape) -> tuple[pd.DataFrame, dict]:
+    """One search. Returns the jobs and {site: error} for the boards that failed (usually blocked).
+    LinkedIn never fetches job pages here: opening ~30 of them right after each search is the burst that
+    gets us blocked. Its descriptions come later from descriptions.refetch, one page at a time."""
+    linkedin = [s for s in sites if s == "linkedin"]
+    others = [s for s in sites if s != "linkedin"]
+    frames, errors = [], {}
+    for group, fetch in ((others, full), (linkedin, False)):
+        if group:
+            df, err = scrape(group, term, city, n, days, fetch, region, proxies)
+            frames.append(df)
+            errors.update(err)
+    frames = [f for f in frames if f is not None and not f.empty]
+    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), errors
 
 
 def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=20.0, retries=3, retry_wait=20 * 60,
@@ -79,7 +94,7 @@ def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=20.0, retrie
     refetched = {}
     if full:
         from .descriptions import refetch
-        refetched = refetch(con, proxies=live_proxies(), pause=pause / 2, sleep=sleep, progress=progress)
+        refetched = refetch(con, limit=100, proxies=live_proxies(), pause=pause / 2, sleep=sleep, progress=progress)
     msgs = [f"{t} · {c} · {b}: {e}" for (t, c, b), e in errors.items()]
     con.execute("UPDATE scans SET finished=?, added=?, seen=?, errors=? WHERE id=?",
                 (store.now(), added, seen, "\n".join(msgs) or None, scan_id))

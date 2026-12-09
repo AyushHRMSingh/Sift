@@ -115,15 +115,14 @@ sudo ln -s /etc/nginx/sites-available/sift-proxy /etc/nginx/sites-enabled/sift-p
 
 Then add `proxy.example.com` → `http://localhost:80` to your Cloudflare tunnel. Each user in `users.json` can only open its own port; to add a machine, add a line (`"name:password": ["^R:127\\.0\\.0\\.1:8882$"]`) and `sudo systemctl restart chisel-server`.
 
-**Proxy machine** (paste the password from above in place of `PASTE-PASSWORD`):
+**Proxy machine** (nothing to clone: it fetches the two files it needs from GitHub. Paste the password from above in place of `PASTE-PASSWORD`):
 
 ```bash
-sudo apt install -y tinyproxy && sudo cp deploy/chisel/tinyproxy.conf /etc/tinyproxy/tinyproxy.conf && sudo systemctl restart tinyproxy
+R=https://raw.githubusercontent.com/AyushHRMSingh/Sift/main/deploy/chisel
+sudo apt install -y tinyproxy && curl -fsSL $R/tinyproxy.conf | sudo tee /etc/tinyproxy/tinyproxy.conf >/dev/null && sudo systemctl restart tinyproxy
 sudo mkdir -p /etc/chisel && printf 'AUTH=work:%s\nHUB=https://proxy.example.com\nPORT=8881\n' 'PASTE-PASSWORD' | sudo tee /etc/chisel/client.env >/dev/null && sudo chmod 600 /etc/chisel/client.env
-sudo cp deploy/chisel/chisel-client.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now chisel-client
+curl -fsSL $R/chisel-client.service | sudo tee /etc/systemd/system/chisel-client.service >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable --now chisel-client
 ```
-
-(`deploy/chisel/` means a clone of this repo; or copy those three files over.)
 
 **Check from the Sift server**, which should print the proxy machine's public IP, then add it to `.env` and restart:
 
