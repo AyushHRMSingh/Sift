@@ -74,3 +74,10 @@ def test_ranked_puts_fresh_postings_first_then_best_match(con):
     store.save_profile(con, "", ["Python", "Django"])
     order = matching.ranked(store.load(con, "new", description=False), matching.Profile(con))["job_url"].tolist()
     assert order == ["https://x/new-great", "https://x/new-weak", "https://x/old-great"]
+
+
+def test_ranked_with_no_jobs_and_years_set_does_not_crash(con):
+    # An empty exp_ok mask used to be float64, which df[...] read as column labels and dropped _day.
+    store.set_kv(con, "years", 2)
+    out = matching.ranked(store.load(con, "new", description=False), matching.Profile(con))
+    assert out.empty and "title" in out.columns

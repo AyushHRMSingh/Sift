@@ -30,5 +30,5 @@ def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> 
         df = df.assign(_day=pd.Series(dtype="datetime64[ns]"))
     df = skills.add_match(df, profile.skills, profile.years)
     if hide_senior_exp and profile.years is not None:
-        df = df[df["exp_ok"]]
+        df = df.loc[df["exp_ok"]]
     return df.sort_values(["_day", "match_%"], ascending=False, na_position="last").drop(columns="_day")

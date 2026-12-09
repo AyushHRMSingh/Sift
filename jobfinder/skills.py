@@ -62,7 +62,7 @@ def add_match(df: pd.DataFrame, mine: list[str], years: float | None = None) -> 
     df["missing"] = df["skills"].map(lambda s: [x for x in s if x not in have])
     df["match_%"] = df["skills"].map(lambda s: round(100 * len(have & set(s)) / max(len(s), 5)) if s else None)
     if years is not None:
-        df["exp_ok"] = df["exp_min"].map(lambda m: m is None or pd.isna(m) or m <= years + 1)
+        df["exp_ok"] = df["exp_min"].map(lambda m: m is None or pd.isna(m) or m <= years + 1).astype(bool)  # empty map gives float64, which df[...] reads as column labels
     return df
 
 
