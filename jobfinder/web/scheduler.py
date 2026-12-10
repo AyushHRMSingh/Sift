@@ -29,6 +29,20 @@ def _parse(ts):
     return datetime.fromisoformat(ts) if ts else None
 
 
+def lookback_days(con, cfg: dict, manual: bool) -> float:
+    """A manual scan looks back the full `days`; a scheduled one only since the last scan, plus slack."""
+    last = store.last_scan(con)
+    days = cfg["days"]
+    if not manual and last and last["finished"]:
+        hours = (datetime.now(timezone.utc) - _parse(last["finished"])).total_seconds() / 3600
+        days = min(days, max(hours + 2, 6) / 24)
+    return days
+
+
+def laptop_mode(cfg: dict) -> bool:
+    return cfg.get("scanner") == "laptop" and bool(settings.WORKER_TOKEN)
+
+
 def run_now(manual: bool = False) -> bool:
     """Run one scan synchronously. Returns False if one is already running."""
     if not _lock.acquire(blocking=False):
@@ -36,11 +50,7 @@ def run_now(manual: bool = False) -> bool:
     con = store.connect()
     try:
         cfg = get_config(con)
-        last = store.last_scan(con)
-        days = cfg["days"]
-        if not manual and last and last["finished"]:
-            hours = (datetime.now(timezone.utc) - _parse(last["finished"])).total_seconds() / 3600
-            days = min(days, max(hours + 2, 6) / 24)  # only look back since the last scan, plus slack
+        days = lookback_days(con, cfg, manual)
         state.update(running=True, message="starting", progress=0.0)
         res = run_scan(cfg["queries"], cfg["cities"], cfg["sites"], cfg["results"], days,
                        cfg["full_descriptions"], pause=cfg["pause_seconds"], retries=int(cfg["retries"]),
@@ -69,7 +79,8 @@ def refetch_round() -> dict | None:
     con = store.connect()
     try:
         cfg = get_config(con)
-        if not (cfg["enabled"] and cfg["full_descriptions"] and "linkedin" in cfg["sites"]) or not pending(con, 1):
+        if laptop_mode(cfg) or not (cfg["enabled"] and cfg["full_descriptions"] and "linkedin" in cfg["sites"]) \
+                or not pending(con, 1):
             return None
         state.update(running=True, message="fetching missing descriptions", progress=0.0)
         res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(), pause=cfg["pause_seconds"] / 2,
@@ -147,7 +158,7 @@ async def loop():
         try:
             con = store.connect()
             try:
-                go = due(con) and not state["running"]
+                go = not laptop_mode(get_config(con)) and due(con) and not state["running"]
             finally:
                 con.close()
             await asyncio.to_thread(store.backup)  # no-op once today's copy exists

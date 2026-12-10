@@ -136,6 +136,28 @@ SCRAPE_PROXIES=localhost,127.0.0.1:8881
 
 `localhost` keeps the Sift server's own IP in the rotation. Logs: `journalctl -u chisel-server -f` on the hub, `journalctl -u chisel-client -f` on a proxy machine.
 
+### Laptop worker (optional)
+
+A laptop can do the scraping with its own IP and upload what it finds. Sift stays the place you swipe, and its Scan page still decides what to scan and when; the laptop only does the work, faster than the server (its own pace settings), and fills in LinkedIn descriptions between scans. It talks to Sift over its normal HTTPS address, so it works from any network.
+
+**Sift server:** make a token, add it to `.env`, restart:
+
+```bash
+echo "WORKER_TOKEN=$(openssl rand -hex 32)" | tee -a .env && sudo systemctl restart jobfinder
+```
+
+Then on the Scan page set **Scans run on** to **the laptop worker** and save. The server stops scanning by itself.
+
+**Laptop (macOS)**, in a clone of this repo with its `.venv` set up (see Quick start). Paste the token in place of `PASTE-TOKEN`:
+
+```bash
+mkdir -p ~/.config/sift && printf 'SIFT_URL=https://sift.example.com\nSIFT_TOKEN=%s\n' 'PASTE-TOKEN' > ~/.config/sift/worker.env && chmod 600 ~/.config/sift/worker.env
+.venv/bin/python -m jobfinder.worker   # try it in the foreground first; Ctrl+C to stop
+sed -e "s|__DIR__|$PWD|g" -e "s|__HOME__|$HOME|g" deploy/worker/sift-worker.plist > ~/Library/LaunchAgents/in.sift.worker.plist && launchctl load ~/Library/LaunchAgents/in.sift.worker.plist
+```
+
+It then runs whenever you're logged in. Logs: `tail -f ~/Library/Logs/sift-worker.log`. Stop it: `launchctl unload ~/Library/LaunchAgents/in.sift.worker.plist`. While the laptop sleeps nothing is scanned; a scan time missed by more than 30 minutes is skipped, and **Scan now** queues a scan for when it next checks in (every minute).
+
 <br>
 
 ## ⚙️ Configuration

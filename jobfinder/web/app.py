@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import matching, packs, resume_check, settings, sinks, skills, store
 from ..analysis import analyze
-from . import api, auth, filters, scheduler, security
+from . import api, auth, filters, scheduler, security, worker_api
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -54,11 +54,13 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(api.router)
+app.include_router(worker_api.router)
 
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    if request.url.path in OPEN_PATHS or request.session.get("user"):
+    # /api/worker/* checks its own bearer token
+    if request.url.path in OPEN_PATHS or request.url.path.startswith("/api/worker/") or request.session.get("user"):
         return await call_next(request)
     if request.method == "GET" and "application/json" not in request.headers.get("accept", ""):
         return RedirectResponse("/login", 303)
@@ -332,7 +334,8 @@ def scan_page(request: Request, msg: str = ""):
         return render(request, "scan.html", cfg=cfg, scans=store.recent_scans(con), state=scheduler.state, msg=msg,
                       configured=scheduler.configured(con),
                       discord=bool(settings.DISCORD_WEBHOOK_URL), reminder_times=settings.REMINDER_TIMES,
-                      reminder_tz=scheduler.reminder_tz(),
+                      reminder_tz=scheduler.reminder_tz(), worker_enabled=bool(settings.WORKER_TOKEN),
+                      worker_seen=store.get_kv(con, "worker_seen"), laptop=scheduler.laptop_mode(cfg),
                       all_queries=sorted(set(packs.active().field.queries) | set(cfg["queries"])),
                       CITIES=list(packs.active().region.cities), SITES=packs.active().region.sites)
     finally:
@@ -357,6 +360,15 @@ def scan_status():
 
 @app.post("/scan/run")
 async def scan_run():
+    con = store.connect()
+    try:
+        laptop = scheduler.laptop_mode(scheduler.get_config(con))
+        if laptop:  # the laptop picks this up the next time it checks in (within a minute)
+            store.set_kv(con, "scan_requested", store.now())
+    finally:
+        con.close()
+    if laptop:
+        return RedirectResponse("/scan?msg=Asked%20the%20laptop%20to%20scan.%20It%20starts%20within%20a%20minute%20if%20it%20is%20on.", 303)
     if not scheduler.state["running"]:
         asyncio.get_running_loop().run_in_executor(None, lambda: scheduler.run_now(manual=True))
     return RedirectResponse("/scan", 303)
@@ -386,6 +398,10 @@ async def scan_config(request: Request):
         "pause_seconds": num("pause_seconds", 60, 0, 600),
         "retries": int(num("retries", 3, 0, 10)),
         "retry_wait_minutes": num("retry_wait_minutes", 30, 1, 240),
+        "scanner": "laptop" if f.get("scanner") == "laptop" else "server",
+        "laptop_pause_seconds": num("laptop_pause_seconds", 10, 0, 600),
+        "laptop_retry_wait_minutes": num("laptop_retry_wait_minutes", 10, 1, 240),
+        "laptop_linkedin_descriptions": f.get("laptop_linkedin_descriptions") == "on",
     }
     con = store.connect()
     try:

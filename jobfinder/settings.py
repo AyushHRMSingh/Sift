@@ -31,6 +31,7 @@ DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 REMINDER_TIMES = [t.strip() for t in os.environ.get("REMINDER_TIMES", "18:30,20:30").split(",") if t.strip()]
 REMINDER_TZ = os.environ.get("REMINDER_TZ", "")                     # empty: the region pack's timezone
 STALE_DAYS = int(os.environ.get("STALE_DAYS", 30))                    # hide swipe/alert candidates posted longer ago
+WORKER_TOKEN = os.environ.get("WORKER_TOKEN", "")  # lets a laptop scan and upload jobs; unset = worker API off
 PROXIES = [p.strip() for p in os.environ.get("SCRAPE_PROXIES", "").split(",") if p.strip()]  # user:pass@host:port
 
 
@@ -67,4 +68,8 @@ DEFAULT_SCAN = {
     "pause_seconds": 60,         # between searches and between LinkedIn result pages, +-50% jitter; LinkedIn blocks bursts
     "retries": 3,                # extra rounds for searches a board refused
     "retry_wait_minutes": 30,    # wait before each retry round
+    "scanner": "server",         # "server" scans by itself; "laptop" leaves scans and descriptions to the worker
+    "laptop_pause_seconds": 10,
+    "laptop_retry_wait_minutes": 10,
+    "laptop_linkedin_descriptions": True,  # laptop fetches LinkedIn descriptions during the scan
 }

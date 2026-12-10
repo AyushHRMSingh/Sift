@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- macOS launch agent: runs the Sift laptop worker whenever you're logged in, restarts it if it stops.
+     Install (from the repo folder):
+       sed -e "s|__DIR__|$PWD|g" -e "s|__HOME__|$HOME|g" deploy/worker/sift-worker.plist > ~/Library/LaunchAgents/in.sift.worker.plist
+       launchctl load ~/Library/LaunchAgents/in.sift.worker.plist
+     Logs: ~/Library/Logs/sift-worker.log -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>in.sift.worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__DIR__/.venv/bin/python</string>
+    <string>-m</string>
+    <string>jobfinder.worker</string>
+  </array>
+  <key>WorkingDirectory</key><string>__DIR__</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/sift-worker.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/sift-worker.log</string>
+</dict>
+</plist>
