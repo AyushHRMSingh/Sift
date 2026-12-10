@@ -17,12 +17,12 @@ def test_blocked_board_is_retried_alone_after_a_wait(con):
 
     def search(term, city, boards, *a):
         calls.append(list(boards))
-        if len(calls) == 1:
-            return make_jobs({"site": "indeed"}), {"linkedin": "response status code 429"}
-        return make_jobs({"title": "Python Dev II", "job_url": "https://example.com/job/other"}), {}
+        if boards == ["linkedin"] and calls.count(["linkedin"]) == 1:
+            return pd.DataFrame(), {"linkedin": "response status code 429"}
+        return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}", "job_url": f"https://example.com/{len(calls)}"}), {}
 
     res, sleeps = _scan(search)
-    assert calls == [["linkedin", "indeed"], ["linkedin"]]
+    assert calls == [["indeed"], ["linkedin"], ["linkedin"]]
     assert 600 in sleeps and res["errors"] == [] and res["added"] == 2
 
 
@@ -33,16 +33,17 @@ def test_board_still_blocked_after_all_retries_is_reported(con):
 
 
 def test_crashing_search_does_not_abort_and_is_retried(con):
-    n = {"i": 0}
+    calls = []
 
-    def search(*a):
-        n["i"] += 1
-        if n["i"] == 1:
+    def search(term, city, boards, *a):
+        calls.append(list(boards))
+        if len(calls) == 1:
             raise RuntimeError("boom")
-        return make_jobs({}), {}
+        return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}", "job_url": f"https://example.com/{len(calls)}"}), {}
 
     res, _ = _scan(search)
-    assert n["i"] == 2 and res["errors"] == [] and res["added"] == 1
+    assert calls == [["indeed"], ["linkedin"], ["indeed"]]  # only the crashed board is retried
+    assert res["errors"] == [] and res["added"] == 2
 
 
 def _blank_linkedin_job(con, url="https://www.linkedin.com/jobs/view/123"):
@@ -117,4 +118,84 @@ def test_fixed_times_run_once_per_slot(con):
     con.commit()
     assert not scheduler.due(con, at(9, 12, 0))   # 06:00 slot already done
     assert scheduler.due(con, at(9, 18, 1))       # 18:00 passed
-    assert scheduler.due(con, at(10, 2, 0))       # missed 18:00 yesterday (server was off): catch up once
+    assert not scheduler.due(con, at(9, 18, 45))  # too late for the 18:00 slot: wait for the next one
+    assert not scheduler.due(con, at(10, 2, 0))   # missed slots are not caught up
+
+
+def test_fixed_times_do_not_scan_on_an_empty_history(con):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from jobfinder.web import scheduler
+    tz = ZoneInfo("Asia/Kolkata")
+    store.set_kv(con, "scan_config", {"scan_times": ["18:00"]})
+    assert not scheduler.due(con, datetime(2026, 12, 9, 15, 40, tzinfo=tz))  # after a wipe or restart: wait
+    assert scheduler.due(con, datetime(2026, 12, 9, 18, 5, tzinfo=tz))
+
+
+def test_linkedin_job_without_description_shows_after_wait_hours(con):
+    url = _blank_linkedin_job(con)
+    old = (pd.Timestamp.now("UTC") - pd.Timedelta(hours=descriptions.WAIT_HOURS + 1)).isoformat()
+    con.execute("UPDATE jobs SET first_seen=? WHERE job_url=?", (old, url))
+    con.commit()
+    queue = matching.ranked(store.load(con, "new", description=False), matching.Profile(con))["job_url"].tolist()
+    assert url in queue and descriptions.pending(con, 10) == [url]  # shown, and still being fetched
+
+
+def test_refetch_round_never_overlaps_a_scan(con, monkeypatch):
+    from jobfinder.web import scheduler
+    _blank_linkedin_job(con)
+    store.set_kv(con, "scan_config", {"sites": ["linkedin"]})
+    monkeypatch.setattr(scheduler, "refetch", lambda c, **kw: {"tried": 1, "filled": 1, "blocked": False})
+    scheduler._lock.acquire()
+    try:
+        assert scheduler.refetch_round() is None          # a scan holds the lock: skip this round
+    finally:
+        scheduler._lock.release()
+    assert scheduler.refetch_round() == {"tried": 1, "filled": 1, "blocked": False}
+    assert not scheduler.state["running"]
+
+
+def test_scan_itself_no_longer_fetches_descriptions(con):
+    res, _ = _scan(lambda *a: (make_jobs({}), {}))
+    assert "descriptions" not in res
+
+
+def test_linkedin_result_pages_follow_the_scan_pause():
+    from jobspy.linkedin import LinkedIn
+    from jobfinder.scan import pace_linkedin
+    pace_linkedin(60)
+    assert LinkedIn.delay == (30.0, 90.0)
+    pace_linkedin(0)
+    assert LinkedIn.delay == (3.0, 7.0)  # never faster than JobSpy's own pacing
+
+
+def test_linkedin_ip_that_gets_blocked_rests_for_the_round(con, monkeypatch):
+    import jobfinder.scan as scan
+    monkeypatch.setattr(scan, "live_proxies", lambda: ["localhost", "127.0.0.1:8881"])
+    used = []
+
+    def search(term, city, boards, n, days, full, region, proxies):
+        if boards == ["linkedin"]:
+            used.append(proxies[0])
+            if proxies == ["localhost"]:
+                return pd.DataFrame(), {"linkedin": "429"}
+        return make_jobs({"job_url": f"https://example.com/{term}{city}{len(used)}"}), {}
+
+    run_scan(["a", "b", "c", "d"], ["Pune"], ["linkedin"], full=False, pause=0, retries=0, sleep=lambda s: None,
+             search=search)
+    assert used == ["localhost", "127.0.0.1:8881", "127.0.0.1:8881", "127.0.0.1:8881"]
+
+
+def test_linkedin_skipped_once_every_ip_is_blocked(con):
+    asked = []
+
+    def search(term, city, boards, *a):
+        if boards == ["linkedin"]:
+            asked.append(term)
+            return pd.DataFrame(), {"linkedin": "429"}
+        return pd.DataFrame(), {}
+
+    res = run_scan(["a", "b", "c"], ["Pune"], ["linkedin", "indeed"], full=False, pause=0, retries=0,
+                   sleep=lambda s: None, search=search)
+    assert asked == ["a"]  # no proxies: one direct IP, blocked on the first search, left alone after
+    assert sum("skipped" in m for m in res["errors"]) == 2

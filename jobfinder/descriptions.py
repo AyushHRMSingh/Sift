@@ -14,6 +14,7 @@ from . import store
 
 log = logging.getLogger("jobfinder.descriptions")
 MAX_TRIES = 3  # after this many failed fetches a job is shown without a description
+WAIT_HOURS = 12  # ...and after this long it is shown anyway, while fetching keeps trying
 JOB_ID = re.compile(r"linkedin\.com/jobs/view/(\d+)")
 
 

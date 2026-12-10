@@ -40,12 +40,13 @@ async def lifespan(app):
     cut = con.execute("DELETE FROM scans WHERE finished IS NULL").rowcount
     con.commit()
     if cut:
-        logging.getLogger("jobfinder").info("dropped %d scan(s) interrupted by a restart; the scheduler will rerun", cut)
+        logging.getLogger("jobfinder").info("dropped %d scan(s) interrupted by a restart", cut)
     removed = store.merge_duplicates(con)
     if removed:
         logging.getLogger("jobfinder").info("merged %d duplicate jobs", removed)
     con.close()
-    tasks = [asyncio.create_task(scheduler.loop()), asyncio.create_task(scheduler.reminder_loop())]
+    tasks = [asyncio.create_task(scheduler.loop()), asyncio.create_task(scheduler.reminder_loop()),
+             asyncio.create_task(scheduler.refetch_loop())]
     yield
     for t in tasks:
         t.cancel()
@@ -382,9 +383,9 @@ async def scan_config(request: Request):
         "results": int(num("results", 30, 5, 100)),
         "days": int(num("days", 7, 1, 30)),
         "full_descriptions": f.get("full_descriptions") == "on",
-        "pause_seconds": num("pause_seconds", 20, 0, 300),
+        "pause_seconds": num("pause_seconds", 60, 0, 600),
         "retries": int(num("retries", 3, 0, 10)),
-        "retry_wait_minutes": num("retry_wait_minutes", 20, 1, 240),
+        "retry_wait_minutes": num("retry_wait_minutes", 30, 1, 240),
     }
     con = store.connect()
     try:

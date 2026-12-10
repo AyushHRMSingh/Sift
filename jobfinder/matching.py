@@ -31,8 +31,10 @@ def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> 
     else:
         df = df.assign(_day=pd.Series(dtype="datetime64[ns]"))
     if getattr(profile, "await_desc", False) and len(df) and "desc_tries" in df:
-        from .descriptions import MAX_TRIES
-        waiting = (df["site"] == "linkedin") & ~df["has_desc"].astype(bool) & (df["desc_tries"].fillna(0) < MAX_TRIES)
+        from .descriptions import MAX_TRIES, WAIT_HOURS
+        seen = pd.to_datetime(df["first_seen"], format="ISO8601", utc=True)
+        fresh = seen > pd.Timestamp.now("UTC") - pd.Timedelta(hours=WAIT_HOURS)
+        waiting = (df["site"] == "linkedin") & ~df["has_desc"].astype(bool) & (df["desc_tries"].fillna(0) < MAX_TRIES) & fresh
         df = df.loc[~waiting]
     df = skills.add_match(df, profile.skills, profile.years)
     if hide_senior_exp and profile.years is not None:

@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from .. import matching, packs, settings, sinks, store
+from ..descriptions import pending, refetch
+from ..proxies import live as live_proxies
 from ..scan import run_scan
 
 log = logging.getLogger("jobfinder.scheduler")
@@ -55,6 +57,44 @@ def run_now(manual: bool = False) -> bool:
         _lock.release()
 
 
+REFETCH_EVERY_MIN = 15  # LinkedIn descriptions trickle in between scans, never right after one
+REFETCH_BATCH = 10
+
+
+def refetch_round() -> dict | None:
+    """One small round of fetching missing LinkedIn descriptions. Shares the scan lock: a scan and a round
+    never run together, since both draw on the same LinkedIn allowance."""
+    if not _lock.acquire(blocking=False):
+        return None
+    con = store.connect()
+    try:
+        cfg = get_config(con)
+        if not (cfg["enabled"] and cfg["full_descriptions"] and "linkedin" in cfg["sites"]) or not pending(con, 1):
+            return None
+        state.update(running=True, message="fetching missing descriptions", progress=0.0)
+        res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(), pause=cfg["pause_seconds"] / 2,
+                      progress=lambda msg, f: state.update(message=msg, progress=f))
+        log.info("description refetch: %s", res)
+        return res
+    finally:
+        state.update(running=False, message="idle", progress=0.0)
+        con.close()
+        _lock.release()
+
+
+async def refetch_loop():
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await asyncio.to_thread(refetch_round)
+        except Exception:
+            log.exception("description refetch round failed")
+        await asyncio.sleep(REFETCH_EVERY_MIN * 60)
+
+
+SLOT_GRACE_MIN = 30  # a scheduled scan may start this late (Sift busy or just restarted), never later
+
+
 def parse_times(text) -> list[str]:
     """"6:00, 18:30" (or a list of such) -> ["06:00", "18:30"]; anything that isn't a valid HH:MM is dropped."""
     if isinstance(text, (list, tuple)):
@@ -88,14 +128,16 @@ def due(con, now: datetime | None = None) -> bool:
         return False
     now = now or datetime.now(ZoneInfo(reminder_tz()))
     last = store.last_scan(con)
-    if not last:
-        return True
-    if not last["finished"]:  # crashed mid-scan; retries can keep a healthy one going for hours
+    if last and not last["finished"]:  # crashed mid-scan; retries can keep a healthy one going for hours
         return (now - _parse(last["started"])).total_seconds() > 8 * 3600
     times = parse_times(cfg.get("scan_times"))
-    if times:  # fixed times of day: run once per slot that passed since the last scan began
+    if times:  # fixed times of day only: never on startup, never to catch up a slot missed by more than the grace
         slot = latest_slot(now, times)
-        return slot is not None and slot > _parse(last["started"])
+        if slot is None or now - slot > timedelta(minutes=SLOT_GRACE_MIN):
+            return False
+        return not last or slot > _parse(last["started"])
+    if not last:
+        return True
     return (now - _parse(last["finished"])).total_seconds() >= cfg["interval_hours"] * 3600
 
 

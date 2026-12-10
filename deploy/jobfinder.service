@@ -31,7 +31,8 @@ ProtectHostname=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# IPv4 only: LinkedIn and the scrape proxies are reached over IPv4.
+RestrictAddressFamilies=AF_INET AF_UNIX
 LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
