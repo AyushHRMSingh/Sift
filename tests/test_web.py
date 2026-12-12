@@ -44,7 +44,8 @@ def test_login_rejects_bad_credentials():
 
 
 def test_every_page_renders_empty_and_seeded(authed):
-    paths = ["/", "/saved", "/saved?status=applied", "/saved?status=research", "/saved?status=bogus", "/analysis", "/profile", "/scan", "/saved.csv", "/scan/status"]
+    paths = ["/", "/saved", "/saved?status=applied", "/saved?status=research", "/saved?status=bogus", "/analysis", "/profile", "/scan", "/saved.csv", "/scan/status",
+             "/answers", "/answers?ctc=12&monthly=60000&pf=capped&gratuity=0&variable_pct=10", "/answers?ctc=zz&basic_pct=-5"]
     for p in paths:
         assert authed.get(p).status_code == 200, p
     seed()
@@ -168,3 +169,19 @@ def test_startup_drops_scan_cut_off_by_restart(con):
     with TestClient(app, base_url="https://testserver"):
         pass
     assert store.last_scan(con)["finished"] == "2026-12-01T00:10:00+00:00"
+
+
+def test_answer_bank_saves_and_shows_copy_chips_on_saved_jobs(authed):
+    seed()
+    assert "Save your CTC" not in authed.get("/saved").text  # empty list: no cards
+    authed.post("/swipe", data={"url": "https://example.com/job/0", "action": "save"})
+    assert "Save your CTC" in authed.get("/saved").text
+    r = authed.post("/answers", data={"current_ctc": "6.5 LPA", "notice": "30 days", "linkedin": "https://linkedin.com/in/x",
+                                       "evil": "<script>"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = authed.get("/answers").text
+    assert 'value="6.5 LPA"' in page and "In hand per month" in page   # current CTC fills the calculator
+    assert "you could join around" in page and "a 20% raise is 7.8 LPA" in page
+    saved = authed.get("/saved").text
+    assert 'data-copy="6.5 LPA"' in saved and 'data-copy="30 days"' in saved and "evil" not in saved
+    assert "ask for about" in authed.get("/answers?monthly=50000").text

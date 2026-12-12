@@ -48,6 +48,10 @@
     </div>
     {% if j['match_%'] == j['match_%'] and j['match_%'] is not none %}<div class="num" style="font:400 1.5rem/1 ui-serif,'New York',Georgia,serif">{{ j['match_%']|int }}<span class="mut small">%</span></div>{% endif %}
   </div>
+  {% if status in ('saved','research') %}<div class="row small" style="margin-top:10px;gap:6px">
+    {% if chips %}<span class="mut">Copy:</span>{% for label, value in chips %}<button type="button" class="small" style="padding:3px 9px" data-copy="{{ value }}" title="{{ value }}">{{ label }}</button>{% endfor %}<a class="mut" href="/answers">edit</a>
+    {% else %}<a class="mut" href="/answers">Save your CTC, notice period and links once to copy them here</a>{% endif %}
+  </div>{% endif %}
   {% if j.missing and status in ('saved','research') %}<div style="margin-top:8px">{% for s in j.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}</div>{% endif %}
   <div class="row" style="margin-top:12px">
     {% if status in ('saved','research') %}

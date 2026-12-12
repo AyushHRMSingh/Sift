@@ -2,7 +2,9 @@ import asyncio
 import hashlib
 import io
 import logging
+import re
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -13,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import ats, matching, openresume, packs, resume_check, settings, sinks, skills, store
+from .. import answers, ats, matching, openresume, packs, paycalc, resume_check, settings, sinks, skills, store
 from ..analysis import analyze
 from . import api, auth, filters, scheduler, security, worker_api
 
@@ -27,6 +29,7 @@ templates.env.filters["safe_url"] = filters.safe_url
 templates.env.filters["plain"] = filters.plain
 templates.env.filters["money"] = filters.money
 templates.env.filters["pay"] = filters.pay
+templates.env.filters["inr"] = paycalc.inr
 templates.env.filters["apply_link"] = filters.apply_link
 templates.env.filters["careers_search"] = filters.careers_search
 templates.env.filters["applicants"] = filters.applicants
@@ -228,6 +231,7 @@ def saved(request: Request, status: str = "saved"):
     try:
         due = set(store.follow_ups(con))
         history = store.applied_companies(con)
+        chips = answers.chips(answers.load(con))
     finally:
         con.close()
     df = _list(status)
@@ -239,7 +243,7 @@ def saved(request: Request, status: str = "saved"):
         j["company_note"] = None if status in store.PIPELINE else store.company_note(history, j["company"])
     if status == "applied":  # the ones to chase first
         jobs.sort(key=lambda j: not j["follow_up"])
-    return render(request, "saved.html", jobs=jobs, status=status, due=len(due))
+    return render(request, "saved.html", jobs=jobs, status=status, due=len(due), chips=chips)
 
 
 @app.get("/saved.csv")
@@ -392,6 +396,55 @@ async def save_skills(request: Request):
     finally:
         con.close()
     return RedirectResponse("/profile?msg=Saved", 303)
+
+
+# ------------------------------------------------------------------ answer bank and salary calculator
+def _rupees(text) -> float | None:
+    """'6.5 LPA', '6.5', '₹6,50,000' or '650000' -> rupees a year (small numbers are taken as lakhs)."""
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", str(text or ""))
+    if not m:
+        return None
+    v = float(m.group(0).replace(",", ""))
+    return v * paycalc.LAKH if v < 1000 else v
+
+
+@app.get("/answers", response_class=HTMLResponse)
+def answers_page(request: Request, msg: str = ""):
+    q = request.query_params
+    con = store.connect()
+    try:
+        data = answers.load(con)
+        prof = matching.Profile(con)
+        mkt = paycalc.market(store.load(con, description=False), prof.years)
+    finally:
+        con.close()
+    a = paycalc.Assumptions.from_form(q)
+    ctc = _rupees(q.get("ctc")) if q.get("ctc") else _rupees(data.get("current_ctc"))
+    monthly = _rupees(q.get("monthly")) if q.get("monthly") else None
+    calc = paycalc.breakdown(ctc, a) if ctc else None
+    back_calc = None
+    if monthly:
+        need = paycalc.ctc_for_monthly(monthly, a)
+        back_calc = {"monthly": monthly, "ctc": need, "lpa": paycalc.lpa(need)}
+    days = re.search(r"\d+", data.get("notice", "")) if data.get("notice") else None
+    notice_days = 0 if re.search(r"immediate|fresher", data.get("notice", ""), re.I) else (int(days.group(0)) if days else None)
+    join = (datetime.now() + timedelta(days=notice_days)).strftime("%d %b %Y") if notice_days is not None else None
+    current = _rupees(data.get("current_ctc"))
+    return render(request, "answers.html", fields=answers.FIELDS, terms=answers.TERMS, data=data, msg=msg,
+                  calc=calc, a=a, ctc_lpa=(ctc / paycalc.LAKH if ctc else None), back_calc=back_calc, mkt=mkt,
+                  lpa=paycalc.lpa, current=current, notice_days=notice_days, join=join,
+                  years=prof.years, india=packs.active().region.salary.get("currency") == "INR")
+
+
+@app.post("/answers")
+async def answers_save(request: Request):
+    form = await request.form()
+    con = store.connect()
+    try:
+        answers.save(con, form)
+    finally:
+        con.close()
+    return RedirectResponse("/answers?msg=Saved", 303)
 
 
 # ------------------------------------------------------------------ scanning

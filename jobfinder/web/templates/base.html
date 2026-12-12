@@ -47,6 +47,7 @@ button:hover,.btn:hover { border-color:var(--fg) } button:active,.btn:active { t
 .save { background:var(--acc); border-color:var(--acc); color:#fff } .save:hover { border-color:var(--acc); opacity:.88 }
 .danger:hover { color:var(--acc); border-color:var(--acc) }
 .link { border:0; padding:0; color:var(--mut) } .link:hover { color:var(--fg) }
+details { margin:6px 0 } details summary { cursor:pointer } details p { margin:6px 0 10px }
 
 input,select,textarea { font:inherit; color:var(--fg); background:transparent; border:1px solid var(--line); border-radius:6px; padding:8px 10px; width:100%; transition:border-color .15s }
 input:focus,textarea:focus { outline:0; border-color:var(--fg) } input[type=checkbox] { width:auto; accent-color:var(--fg) }
@@ -76,6 +77,7 @@ th { color:var(--mut); font-size:.75rem; text-transform:uppercase; letter-spacin
   <a href="/saved" class="{{ 'on' if path == '/saved' }}">Saved <span class="num">{{ counts.saved }}</span></a>
   <a href="/analysis" class="{{ 'on' if path == '/analysis' }}">Analysis</a>
   <a href="/resume" class="{{ 'on' if path == '/resume' }}">Resume</a>
+  <a href="/answers" class="{{ 'on' if path == '/answers' }}">Answers</a>
   <a href="/profile" class="{{ 'on' if path == '/profile' }}">Profile</a>
   <a href="/scan" class="{{ 'on' if path == '/scan' }}">Scan</a>
   <button id="theme" title="Toggle theme" aria-label="Toggle theme"><span class="moon">{{ icon("moon") }}</span><span class="sun">{{ icon("sun") }}</span></button>
@@ -84,6 +86,16 @@ th { color:var(--mut); font-size:.75rem; text-transform:uppercase; letter-spacin
 {% endif %}
 <main>{% block body %}{% endblock %}</main>
 <script nonce="{{ request.state.nonce }}">
+// Copy buttons: data-copy="text", or data-copy-from="id of an input". Works on plain http too (LAN installs).
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy],[data-copy-from]');
+  if (!b) return;
+  const text = b.dataset.copy ?? document.getElementById(b.dataset.copyFrom)?.value ?? '';
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); }
+  catch (err) { const t = Object.assign(document.createElement('textarea'), {value: text}); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1200);
+});
 document.getElementById('theme')?.addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next; try { localStorage.theme = next; } catch (e) {}

@@ -25,6 +25,15 @@ def clean_db():
 
 
 @pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    """Every test client shares one address, so the per-minute limits would add up across the whole suite."""
+    from jobfinder.web import security
+    for lim in (security.anon_limiter, security.user_limiter):
+        lim.hits.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def no_real_http(monkeypatch):
     """Tests never reach a real job board: any outgoing requests call fails loudly."""
     import requests

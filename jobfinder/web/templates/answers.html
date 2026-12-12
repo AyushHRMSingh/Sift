@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="card">{{ msg }}</div>{% endif %}
+
+<form class="card" method="post" action="/answers">
+  <h3>Answer bank</h3>
+  <p class="mut small">What application forms ask again and again. Fill it in once, then copy each answer with one tap here or from a saved job's card. Tap a question mark for what a term means and how to find your number.</p>
+  {% for key, label, ph, term, multi in fields %}
+    <label for="f-{{ key }}">{{ label }}</label>
+    <div class="row" style="flex-wrap:nowrap;align-items:flex-start">
+      {% if multi %}<textarea class="grow" id="f-{{ key }}" name="{{ key }}" rows="3" placeholder="{{ ph }}">{{ data.get(key, '') }}</textarea>
+      {% else %}<input class="grow" id="f-{{ key }}" name="{{ key }}" value="{{ data.get(key, '') }}" placeholder="{{ ph }}">{% endif %}
+      <button type="button" class="small" data-copy-from="f-{{ key }}">Copy</button>
+    </div>
+    {% if term %}<details class="small"><summary class="mut">What's this? {{ terms[term][0] }}</summary><p>{{ terms[term][1] }}</p></details>{% endif %}
+  {% endfor %}
+  <p><button class="primary">Save answers</button></p>
+</form>
+
+{% if india %}
+<form class="card" method="get" action="/answers#calc" id="calc">
+  <h3>CTC and in-hand calculator</h3>
+  <p class="mut small">An estimate, not a payslip: every company splits CTC its own way. Adjust the assumptions to match an offer letter's breakup when you have one. Tax: new regime, FY 2026-27.</p>
+  <div class="row">
+    <div class="grow"><label for="c-ctc">Yearly CTC (LPA or rupees)</label><input id="c-ctc" name="ctc" inputmode="decimal" placeholder="e.g. 8 or 8,00,000" value="{{ '%g'|format(ctc_lpa|round(2)) if ctc_lpa else '' }}"></div>
+    <div class="grow"><label for="c-monthly">…or monthly in-hand you want</label><input id="c-monthly" name="monthly" inputmode="decimal" placeholder="e.g. 60000" value="{{ back_calc.monthly|int if back_calc else '' }}"></div>
+  </div>
+  <details class="small" style="margin-top:10px"><summary class="mut">Assumptions</summary>
+    <div class="row">
+      <div class="grow"><label for="c-basic">Basic, % of fixed pay</label><input id="c-basic" name="basic_pct" inputmode="decimal" value="{{ (a.basic_share * 100)|round|int }}"></div>
+      <div class="grow"><label for="c-pf">PF</label><select id="c-pf" name="pf">
+        {% for v, t in [('full', '12% of full basic'), ('capped', 'On ₹15,000 basic only'), ('none', 'No PF')] %}<option value="{{ v }}" {{ 'selected' if a.pf == v }}>{{ t }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div class="grow"><label for="c-grat">Gratuity counted in CTC</label><select id="c-grat" name="gratuity">
+        <option value="1" {{ 'selected' if a.gratuity_in_ctc }}>Yes</option><option value="0" {{ 'selected' if not a.gratuity_in_ctc }}>No</option></select></div>
+      <div class="grow"><label for="c-var">Variable pay, % of CTC</label><input id="c-var" name="variable_pct" inputmode="decimal" value="{{ (a.variable_share * 100)|round|int }}"></div>
+      <div class="grow"><label for="c-pt">Professional tax a year (₹)</label><input id="c-pt" name="pt" inputmode="decimal" value="{{ a.professional_tax|int }}"></div>
+    </div>
+  </details>
+  <p><button class="primary">Calculate</button></p>
+
+  {% if back_calc %}
+    <p>To take home <b class="num">{{ back_calc.monthly|int|inr }}</b> a month, ask for about <b class="num">{{ back_calc.lpa }}</b> CTC ({{ back_calc.ctc|int|inr }}) under these assumptions.
+      <button type="button" class="link small" data-copy="{{ back_calc.lpa }}">Copy</button></p>
+  {% endif %}
+  {% if calc %}
+    <table class="num small" style="width:100%;border-collapse:collapse;margin-top:6px">
+      <tr><td>CTC</td><td style="text-align:right">{{ calc.ctc|inr }}</td><td class="mut" style="text-align:right">{{ lpa(calc.ctc) }}</td></tr>
+      {% if calc.variable %}<tr><td class="mut">− variable pay (paid yearly, if targets are met)</td><td style="text-align:right">{{ calc.variable|inr }}</td><td></td></tr>{% endif %}
+      <tr><td class="mut">− employer PF (goes to your PF account)</td><td style="text-align:right">{{ calc.employer_pf|inr }}</td><td></td></tr>
+      {% if calc.gratuity %}<tr><td class="mut">− gratuity provision (paid only after ~5 years)</td><td style="text-align:right">{{ calc.gratuity|inr }}</td><td></td></tr>{% endif %}
+      <tr style="border-top:1px solid var(--line)"><td>Gross fixed pay</td><td style="text-align:right">{{ calc.gross|inr }}</td><td class="mut" style="text-align:right">basic {{ calc.basic|inr }}</td></tr>
+      <tr><td class="mut">− your PF (12% of basic)</td><td style="text-align:right">{{ calc.employee_pf|inr }}</td><td></td></tr>
+      <tr><td class="mut">− professional tax</td><td style="text-align:right">{{ calc.professional_tax|inr }}</td><td></td></tr>
+      <tr><td class="mut">− income tax with cess (whole year, incl. variable)</td><td style="text-align:right">{{ calc.income_tax|inr }}</td><td></td></tr>
+      <tr style="border-top:1px solid var(--line)"><td><b>In hand per month</b></td><td style="text-align:right"><b>{{ calc.monthly_in_hand|inr }}</b></td><td class="mut" style="text-align:right">{{ (calc.monthly_in_hand * 12 / calc.ctc * 100)|round|int }}% of CTC</td></tr>
+    </table>
+    <p class="mut small">Also yours, just not monthly: {{ calc.pf_savings|inr }} a year into PF{% if calc.variable %}, and about {{ calc.variable_in_hand|inr }} variable after tax when it's paid in full{% endif %}.</p>
+  {% endif %}
+</form>
+
+<div class="card">
+  <h3>Don't know your numbers?</h3>
+  <details class="small"><summary><b>Current CTC</b></summary>
+    <p>Look for "annual CTC" or "cost to company" on your offer letter, appointment letter or latest revision letter. No letter? Rebuild it from a payslip: <b>gross monthly pay × 12</b>, plus <b>employer PF × 12</b> (often the same as the PF deducted from you), plus any yearly bonus you were promised. Add about <b>4.8% of yearly basic</b> if your company counts gratuity.</p>
+    <p>Only know what reaches your bank? Put it in "monthly in-hand" above: the calculator works backwards to a CTC. Your Form 16 (from your employer every June) also shows a year's gross salary.</p>
+  </details>
+  <details class="small"><summary><b>Expected CTC</b></summary>
+    {% if mkt %}<p>Postings Sift scanned that fit {{ 'your ' ~ years ~ ' years' if years is not none else 'you' }} and show pay ({{ mkt.n }} of them): a quarter pay up to <b>{{ lpa(mkt.p25) }}</b>, half up to <b>{{ lpa(mkt.median) }}</b>, three quarters up to <b>{{ lpa(mkt.p75) }}</b>. Postings that show pay are a minority and lean lower, so treat these as a floor.</p>
+    {% else %}<p>Sift needs at least 8 scanned postings with pay that fit your experience to show what these jobs pay; there aren't enough yet.</p>{% endif %}
+    {% if current %}<p>From your current {{ lpa(current) }}: a 20% raise is {{ lpa(current * 1.2) }}, 30% is {{ lpa(current * 1.3) }}, 40% is {{ lpa(current * 1.4) }}. Asking 20-40% more when switching is common in India, but anchor on what the role pays, not on your old salary.</p>{% endif %}
+    <p>Check against the calculator: ask for the CTC that gives an in-hand amount you'd actually be happy with.</p>
+  </details>
+  <details class="small"><summary><b>Notice period and joining date</b></summary>
+    <p>It's in your appointment letter or HR policy, usually under "termination" or "resignation". Probation often has a shorter notice period.</p>
+    {% if join %}<p>With {{ 'no' if notice_days == 0 else notice_days }} days' notice, resigning today means you could join around <b>{{ join }}</b>.</p>{% endif %}
+  </details>
+  <details class="small"><summary><b>Experience in years</b></summary>
+    <p>Count full-time months since your first job and divide by 12; round to one decimal. {% if years is not none %}Sift has you at <b>{{ years }}</b> years (from your resume, or what you set on the Profile page).{% endif %}</p>
+  </details>
+</div>
+
+<div class="card">
+  <h3>Salary terms, explained</h3>
+  {% for key in ['ctc', 'lpa', 'fixed', 'in_hand', 'basic', 'pf', 'gratuity', 'pt', 'tax', 'esop', 'notice', 'experience', 'expected', 'why_change'] %}
+    <details class="small"><summary><b>{{ terms[key][0] }}</b></summary><p>{{ terms[key][1] }}</p></details>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
