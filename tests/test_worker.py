@@ -56,13 +56,23 @@ def test_laptop_scan_uploads_jobs_and_records_the_scan(client, con):
     assert cfg["scan"] and cfg["manual"] and cfg["pause"] == 10 and cfg["linkedin_full"] is True
 
     def search(term, city, boards, *a, **kw):
-        assert kw.get("linkedin_full", False) == (boards == ["linkedin"])  # laptop fetches LinkedIn pages inline
         return make_jobs({"site": boards[0], "title": f"Python Dev {boards[0]}",
                           "job_url": f"https://example.com/{boards[0]}",
                           "date_posted": pd.Timestamp.now().normalize()}), {}
 
+    pages = []
+
+    def linkedin_fetch(client, term, city, n, days, region, details, known):
+        return make_jobs({"site": "linkedin", "title": "Python Dev linkedin", "job_url": "https://example.com/linkedin",
+                          "date_posted": pd.Timestamp.now().normalize(), "description": None}), True, None
+
     res = run_scan(["python developer"], ["Pune"], cfg["sites"], full=True, pause=0, retries=0,
-                   sleep=lambda s: None, search=search, sink=worker.RemoteSink(sift), linkedin_full=True)
+                   sleep=lambda s: None, search=search, sink=worker.RemoteSink(sift),
+                   linkedin_details=cfg["linkedin_full"], linkedin_client=lambda ip: None, linkedin_fetch=linkedin_fetch,
+                   linkedin_page=lambda client, url: pages.append(url) or {"description": "Python and Django. " * 5})
+    assert pages == ["https://example.com/linkedin"]  # asked Sift what it knows, fetched only the new page
+    assert worker.RemoteSink(sift).known(["https://example.com/linkedin", "https://example.com/x"]) == \
+        {"https://example.com/linkedin"}
     assert res["added"] == 2
     jobs = store.get_jobs(con, ["https://example.com/linkedin", "https://example.com/indeed"])
     assert jobs["https://example.com/linkedin"]["skills"]  # derived on the server

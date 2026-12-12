@@ -97,7 +97,7 @@ def test_existing_database_gains_interval_column_and_keeps_rows():
 def test_scan_stores_salary_from_scraper(monkeypatch, con):
     scraped = make_jobs({**PAY, "location": "Pune, Maharashtra, India"})
     monkeypatch.setattr(scan, "scrape_jobs", lambda **kw: scraped.drop(columns=["search_city", "search_term"]))
-    out = scan.run_scan(["python developer"], ["Pune"], ["linkedin"], pause=0)
+    out = scan.run_scan(["python developer"], ["Pune"], ["indeed"], pause=0)
     assert out["added"] == 1 and not out["errors"]
     assert pay_of(con, "https://example.com/job/0") == ("800000.0", "1200000.0", "INR", "yearly")
 

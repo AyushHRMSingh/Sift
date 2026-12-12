@@ -1,12 +1,14 @@
 import logging
+import queue
 import random
+import threading
 import time
 from typing import Callable
 
 import pandas as pd
 from jobspy import scrape_jobs
 
-from . import packs, settings, store
+from . import linkedin, packs, store, wellfound
 from .proxies import live as live_proxies
 
 log = logging.getLogger("jobfinder.scan")
@@ -31,63 +33,156 @@ def _scrape(sites, term, city, n, days, full, region, proxies) -> tuple[pd.DataF
     df = scrape_jobs(site_name=list(sites), search_term=term,
                      google_search_term=region.google_term.format(term=term, city=city),
                      location=region.location.format(term=term, city=city), results_wanted=n,
-                     hours_old=max(1, int(days * 24)), country_indeed=region.indeed_country, fetch_description=full, verbose=0,
-                     proxies=proxies)
-    return df, dict(df.attrs.get("errors") or {})
+                     hours_old=max(1, int(days * 24)), country_indeed=region.indeed_country, fetch_description=full,
+                     verbose=0, proxies=proxies)
+    errors = dict(df.attrs.get("errors") or {})
+    if "job_url_direct" in df:  # the company's own application page, when the board knows it
+        df = df.rename(columns={"job_url_direct": "apply_url"})
+    return df, errors
 
 
-def _search(term, city, sites, n, days, full, region, proxies=None, scrape=_scrape,
-            linkedin_full: bool = False) -> tuple[pd.DataFrame, dict]:
-    """One search. Returns the jobs and {site: error} for the boards that failed (usually blocked).
-    LinkedIn never fetches job pages here: opening ~30 of them right after each search is the burst that
-    gets us blocked. Its descriptions come later from descriptions.refetch, one page at a time, unless
-    `linkedin_full` (the laptop worker, which can take the pace) asks for them now."""
-    linkedin = [s for s in sites if s == "linkedin"]
-    others = [s for s in sites if s != "linkedin"]
-    frames, errors = [], {}
-    for group, fetch in ((others, full), (linkedin, full and linkedin_full)):
-        if group:
-            df, err = scrape(group, term, city, n, days, fetch, region, proxies)
-            frames.append(df)
-            errors.update(err)
-    frames = [f for f in frames if f is not None and not f.empty]
-    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), errors
+def _search(term, city, sites, n, days, full, region, proxies=None) -> tuple[pd.DataFrame, dict]:
+    """One search on the JobSpy boards (everything but LinkedIn). Returns the jobs and {site: error}."""
+    return _scrape(list(sites), term, city, n, days, full, region, proxies)
 
 
-def pace_linkedin(pause: float) -> None:
-    """JobSpy waits only 3-7s between a LinkedIn search's result pages, and LinkedIn blocks after a couple of
-    quick requests. Stretch that gap to the same pace as the searches themselves."""
+def linkedin_jobs(client, term, city, n, days, region, details=True, known=lambda urls: set()):
+    """One LinkedIn search through `client`, filtered like every board, plus the job page of each job that passed
+    the filter and isn't stored with a description yet. Returns (jobs, search_done, blocked): search_done is False
+    when the IP gave out mid-search (the search is retried); `blocked` is the Blocked error that retired the IP."""
+    blocked, done = None, True
     try:
-        from jobspy.linkedin import LinkedIn
-        LinkedIn.delay = (max(3.0, 0.5 * pause), max(7.0, 1.5 * pause))
-    except Exception:  # JobSpy internals moved: keep its own pacing
-        pass
+        cards = linkedin.search(client, term, region.location.format(term=term, city=city), days * 24, n)
+    except linkedin.Blocked as e:
+        cards, blocked, done = e.partial, e, False
+    df = clean(pd.DataFrame(cards), city, term)
+    if details and done and len(df):
+        have = known(df["job_url"].tolist())
+        recs = df.to_dict("records")
+        for rec in recs:
+            if rec["job_url"] in have:
+                continue
+            try:
+                page = linkedin.posting(client, rec["job_url"])
+            except linkedin.Blocked as e:  # the search itself is in: keep it; refetch fills the rest later
+                blocked = e
+                break
+            for k, v in (page or {}).items():
+                if v is not None and (k == "description" or rec.get(k) is None or pd.isna(rec.get(k))):
+                    rec[k] = v
+        df = pd.DataFrame(recs)
+    return df, done, blocked
 
 
-LINKEDIN_QUICK_RETRIES = 2  # same search again after 30-60s before treating the IP as blocked
+def _linkedin_round(items, ips, make_client, fetch, on_result) -> tuple[list, set]:
+    """Run LinkedIn work `items` once each, one thread per IP, taking work from a shared queue so a faster IP does
+    more. fetch(client, item) -> (df, done, blocked). An IP that LinkedIn won't answer for minutes leaves; the item it
+    was on goes back on the queue. on_result(item, df, error_or_None) runs on this thread.
+    Returns (items nobody could do, IPs that gave out)."""
+    work: queue.Queue = queue.Queue()
+    for it in items:
+        work.put(it)
+    results: queue.Queue = queue.Queue()
+    unsettled = [len(items)]  # searches not yet done or failed; a requeued one still counts
+    lock = threading.Lock()
+
+    def settle():
+        with lock:
+            unsettled[0] -= 1
+
+    def run(ip):
+        try:
+            client = make_client(ip)
+            while True:
+                try:
+                    item = work.get(timeout=0.2)
+                except queue.Empty:
+                    with lock:
+                        if unsettled[0] <= 0:
+                            return
+                    continue  # another IP may still hand a search back
+                try:
+                    df, done, blocked = fetch(client, item)
+                except Exception as e:  # a bug or an odd page: this search fails, the IP carries on
+                    log.exception("LinkedIn search %s failed", item)
+                    results.put(("result", item, pd.DataFrame(), str(e)))
+                    settle()
+                    continue
+                if done:
+                    results.put(("result", item, df, None))
+                    settle()
+                else:
+                    results.put(("partial", item, df, str(blocked)))
+                    work.put(item)
+                if blocked:
+                    results.put(("blocked", ip, client, str(blocked)))
+                    return
+        finally:
+            results.put(("exit", ip, None, None))
+
+    threads = [threading.Thread(target=run, args=(ip,), daemon=True, name=f"linkedin-{i}") for i, ip in enumerate(ips)]
+    for t in threads:
+        t.start()
+    running, last_error, gave_out = len(threads), "LinkedIn refused every IP", set()
+    while running:
+        kind, a, b, c = results.get()
+        if kind == "exit":
+            running -= 1
+        elif kind == "blocked":
+            gave_out.add(a)
+            last_error = f"LinkedIn kept refusing: {c}"
+            log.info("LinkedIn kept refusing %s (%s); resting it for the rest of this round",
+                     getattr(b, "name", None) or a or "direct", c)
+        elif kind == "partial":
+            on_result(a, b, "partial")
+        else:
+            on_result(a, b, c)
+    left = []
+    while not work.empty():
+        left.append(work.get_nowait())
+    for it in left:
+        on_result(it, pd.DataFrame(), last_error)
+    return left, gave_out
 
 
-class LinkedInGate:
-    """Hands out one IP per LinkedIn search, taking turns. An IP LinkedIn blocks gets no more LinkedIn
-    searches this round: knocking again only stretches the block. None means a direct connection."""
-    ALL_BLOCKED = object()
+OWN_BOARDS = ("linkedin", "wellfound")  # scraped by Sift's own clients, not JobSpy
 
-    def __init__(self, proxies: list[str] | None):
-        self.ips = list(proxies) if proxies else [None]
-        self.blocked: set = set()
-        self.turn = 0
 
-    def take(self):
-        free = [ip for ip in self.ips if ip not in self.blocked]
-        if not free:
-            return self.ALL_BLOCKED
-        ip = free[self.turn % len(free)]
-        self.turn += 1
-        return ip
-
-    def block(self, ip) -> None:
-        self.blocked.add(ip)
-        log.info("LinkedIn blocked %s; resting it for the rest of this round", ip or "direct")
+def _wellfound_round(items, n, days, full, client, keep_df, known, errors, failed, tick) -> None:
+    """Wellfound, one IP, one request at a time: each role-and-city listing once, then the pages of new jobs."""
+    seen_roles: set = set()
+    pages: list[dict] = []
+    for i, (term, city) in enumerate(items):
+        try:
+            jobs = wellfound.search(client, term, city, n, days, seen_roles)
+            err = None
+        except linkedin.Blocked as e:
+            jobs, err = e.partial, f"Wellfound kept refusing: {e}"
+            seen_roles.discard((wellfound.role_for(term), wellfound.city_slug(city)))  # unfinished: retry it
+        df = clean(pd.DataFrame(jobs), city, term)
+        if len(df):
+            keep_df(df)
+            if full:
+                have = known(df["job_url"].tolist())
+                pages += [r for r in df.to_dict("records") if r["job_url"] not in have]
+        if err:  # Wellfound is refusing: this search and the rest wait for the next round
+            for t, c in items[i:]:
+                errors[(t, c, "wellfound")] = err
+                failed.setdefault("wellfound", []).append((t, c))
+                tick(f"{t} · {c} · Wellfound")
+            return
+        errors.pop((term, city, "wellfound"), None)
+        tick(f"{term} · {city} · Wellfound")
+    for rec in {r["job_url"]: r for r in pages}.values():
+        try:
+            page = wellfound.job(client, rec["job_url"])
+        except linkedin.Blocked:
+            break  # descriptions are a bonus; the jobs are already in
+        except Exception:  # one odd page must not end the scan
+            log.exception("wellfound job page %s", rec["job_url"])
+            continue
+        if page and page.get("description"):
+            keep_df(pd.DataFrame([{**rec, **page}]))
 
 
 class LocalSink:
@@ -101,6 +196,14 @@ class LocalSink:
     def save(self, df: pd.DataFrame) -> int:
         return store.upsert(self.con, df) if len(df) else 0
 
+    def known(self, urls: list[str]) -> set[str]:
+        """Called from the LinkedIn threads: its own connection."""
+        con = store.connect()
+        try:
+            return store.described(con, urls)
+        finally:
+            con.close()
+
     def finish(self, added: int, seen: int, errors: list[str]) -> None:
         self.con.execute("UPDATE scans SET finished=?, added=?, seen=?, errors=? WHERE id=?",
                          (store.now(), added, seen, "\n".join(errors) or None, self.scan_id))
@@ -110,78 +213,130 @@ class LocalSink:
 
 def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=20.0, retries=3, retry_wait=30 * 60,
              progress: Callable[[str, float], None] | None = None, sleep=time.sleep, search=_search,
-             sink=None, linkedin_full: bool = False) -> dict:
-    """Scrape every (query, city) pair, slowly, and store results. A board that fails (LinkedIn blocking us,
-    mostly) is retried for that pair after a wait, up to `retries` more rounds. One failure never aborts the scan."""
+             sink=None, linkedin_details: bool = True, linkedin_client=None, linkedin_fetch=linkedin_jobs,
+             linkedin_page=linkedin.posting, wellfound_client=None) -> dict:
+    """Scrape every (query, city) pair and store results. The JobSpy boards go one search at a time with a short
+    breather; LinkedIn goes through linkedin.Client, one thread per live IP, retrying refusals itself. A search a
+    board still refused is tried again after `retry_wait`, up to `retries` more rounds. One failure never aborts
+    the scan. LinkedIn does every search first, then the job pages of new jobs (descriptions, applicant counts). `pause` only spaces the JobSpy boards' searches now: LinkedIn paces itself."""
     sink = sink or LocalSink()
     sink.start()
-
-    def keep(df, city, term):
-        df = clean(df, city, term)
-        return len(df), sink.save(df) if len(df) else 0
-
+    known = getattr(sink, "known", lambda urls: set())
+    make_client = linkedin_client or (lambda ip: linkedin.Client(ip, sleep=sleep))
+    wellfound_client = wellfound_client or (lambda: wellfound.client(sleep=sleep))
     region = packs.active().region
-    todo = [(q, c, list(sites)) for q in queries for c in cities]
+    others = [s for s in sites if s not in OWN_BOARDS]
+    todo: dict[str, list] = {}
+    if others:
+        todo["others"] = [(q, c, others) for q in queries for c in cities]
+    if "wellfound" in sites:
+        todo["wellfound"] = [(q, c) for q in queries for c in cities]
+    if "linkedin" in sites:
+        todo["linkedin"] = [(q, c) for q in queries for c in cities]
     added = seen = 0
     errors: dict[tuple, str] = {}
-    pace_linkedin(pause)
+
+    def keep(df, city, term):
+        nonlocal added, seen
+        df = clean(df, city, term)
+        seen += len(df)
+        added += sink.save(df) if len(df) else 0
+
     for rnd in range(retries + 1):
         if rnd:
+            n_left = sum(map(len, todo.values()))
             if progress:
-                progress(f"{len(todo)} searches blocked; retrying in {retry_wait / 60:.0f} min "
-                         f"(round {rnd}/{retries})", 0.0)
+                progress(f"{n_left} searches refused; retrying in {retry_wait / 60:.0f} min (round {rnd}/{retries})", 0.0)
             sleep(retry_wait)
-        proxies = live_proxies()  # re-checked each round: a proxy machine may come back or drop during the wait
-        gate = LinkedInGate(proxies)  # every IP gets a fresh chance each round
-        failed = []
-        asked_linkedin = False
-        for i, (term, city, boards) in enumerate(todo):
+        total = max(1, sum(map(len, todo.values())))
+        done_n = 0
+        failed: dict[str, list] = {}
+
+        def tick(label):
+            nonlocal done_n
+            done_n += 1
             if progress:
-                progress(f"{term} · {city}" + (f" (retry {rnd})" if rnd else ""), i / len(todo))
-            if i:  # the long pause protects LinkedIn; other boards only need a breather
-                sleep(random.uniform(0.5, 1.5) * (pause if asked_linkedin else min(pause, 5)))
-            asked_linkedin = False
-            others = [b for b in boards if b != "linkedin"]
-            bad: dict[str, str] = {}
-            if others:
-                try:
-                    df, err = search(term, city, others, n, days, full, region, proxies)
-                    k, a = keep(df, city, term)
-                    seen, added = seen + k, added + a
-                    bad.update(err)
-                except Exception as e:
-                    bad.update({b: str(e) for b in others})
-            if "linkedin" in boards:
-                ip = gate.take()
-                if ip is LinkedInGate.ALL_BLOCKED:
-                    bad["linkedin"] = "skipped: LinkedIn blocked every IP this round"
-                else:
-                    asked_linkedin = True
-                    for attempt in range(LINKEDIN_QUICK_RETRIES + 1):
-                        if attempt:  # LinkedIn's 429s come and go: the same request often passes a minute later
-                            if progress:
-                                progress(f"{term} · {city}: LinkedIn said wait; trying again shortly", i / len(todo))
-                            sleep(random.uniform(30, 60))
-                        try:
-                            df, err = search(term, city, ["linkedin"], n, days, full, region,
-                                             None if ip is None else [ip],
-                                             **({"linkedin_full": True} if linkedin_full else {}))
-                            k, a = keep(df, city, term)
-                            seen, added = seen + k, added + a
-                        except Exception as e:
-                            err = {"linkedin": str(e)}
-                        if "linkedin" not in err:
-                            break
-                    if "linkedin" in err:
-                        gate.block(ip)
-                        bad["linkedin"] = err["linkedin"]
-            for b, e in bad.items():
-                errors[(term, city, b)] = e
+                progress(label + (f" (retry {rnd})" if rnd else ""), done_n / total)
+
+        proxies = live_proxies() if todo.get("others") else None
+        for i, (term, city, boards) in enumerate(todo.get("others", [])):
+            if i:
+                sleep(random.uniform(0.5, 1.5) * min(pause, 5))
+            try:
+                df, err = search(term, city, boards, n, days, full, region, proxies)
+                keep(df, city, term)
+            except Exception as e:
+                err = {b: str(e) for b in boards}
             for b in boards:
-                if b not in bad:
+                if b in err:
+                    errors[(term, city, b)] = err[b]
+                else:
                     errors.pop((term, city, b), None)
+            bad = [b for b in boards if b in err]
             if bad:
-                failed.append((term, city, list(bad)))
+                failed.setdefault("others", []).append((term, city, bad))
+            tick(f"{term} · {city}")
+
+        if todo.get("wellfound"):
+            def keep_wf(df):
+                nonlocal added, seen
+                seen += len(df)
+                added += sink.save(df)
+            _wellfound_round(todo["wellfound"], n, days, full, wellfound_client(), keep_wf, known, errors, failed, tick)
+
+        if todo.get("linkedin"):
+            ips = live_proxies() or [None]  # re-checked each round: a proxy machine may come back or drop
+            if progress:
+                progress(f"LinkedIn: {len(todo['linkedin'])} searches over {len(ips)} IP(s)", done_n / total)
+            pages: list[dict] = []  # jobs whose page (description, applicants, apply mode) to fetch afterwards
+
+            def fetch(client, item):
+                return linkedin_fetch(client, item[0], item[1], n, days, region, False, known)
+
+            def on_result(item, df, err):
+                nonlocal added, seen
+                term, city = item
+                if len(df):  # saved before anything else: what a search got is kept even if it failed later
+                    df = df.assign(search_city=city, search_term=term)
+                    seen += len(df)
+                    added += sink.save(df)
+                    if full and linkedin_details:
+                        have = known(df["job_url"].tolist())
+                        pages.extend(r for r in df.to_dict("records") if r["job_url"] not in have)
+                if err == "partial":
+                    return  # the search went back on the queue
+                if err:
+                    errors[(term, city, "linkedin")] = err
+                    failed.setdefault("linkedin", []).append(item)
+                else:
+                    errors.pop((term, city, "linkedin"), None)
+                tick(f"{term} · {city} · LinkedIn")
+
+            _, gave_out = _linkedin_round(todo["linkedin"], ips, make_client, fetch, on_result)
+            # Every search first, so all jobs are in within minutes; then their pages, over the IPs still answering.
+            # A page that can't be had now is left to the description refetch, never retried as a failed search.
+            page_ips = [ip for ip in ips if ip not in gave_out]
+            pages = list({r["job_url"]: r for r in pages}.values())
+            if pages and page_ips:
+                got = [0]
+
+                def fetch_page(client, rec):
+                    try:
+                        page = linkedin_page(client, rec["job_url"])
+                    except linkedin.Blocked as e:
+                        return pd.DataFrame(), False, e
+                    out = {**rec, **{k: v for k, v in (page or {}).items()
+                                     if v is not None and (k == "description" or pd.isna(rec.get(k)))}}
+                    return pd.DataFrame([out]), True, None
+
+                def on_page(rec, df, err):
+                    got[0] += 1
+                    if len(df):
+                        sink.save(df)
+                    if progress and err != "partial":
+                        progress(f"LinkedIn job pages {got[0]}/{len(pages)}", done_n / total)
+
+                _linkedin_round(pages, page_ips, make_client, fetch_page, on_page)
         todo = failed
         if not todo:
             break

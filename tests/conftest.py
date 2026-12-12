@@ -24,6 +24,16 @@ def clean_db():
     yield
 
 
+@pytest.fixture(autouse=True)
+def no_real_http(monkeypatch):
+    """Tests never reach a real job board: any outgoing requests call fails loudly."""
+    import requests
+
+    def refuse(self, request, **kw):
+        raise RuntimeError(f"test tried to reach {request.url}")
+    monkeypatch.setattr(requests.Session, "send", refuse)
+
+
 @pytest.fixture
 def con():
     c = store.connect()

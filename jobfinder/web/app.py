@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import logging
 from contextlib import asynccontextmanager
@@ -12,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import matching, packs, resume_check, settings, sinks, skills, store
+from .. import ats, matching, packs, resume_check, settings, sinks, skills, store
 from ..analysis import analyze
 from . import api, auth, filters, scheduler, security, worker_api
 
@@ -26,6 +27,9 @@ templates.env.filters["safe_url"] = filters.safe_url
 templates.env.filters["plain"] = filters.plain
 templates.env.filters["money"] = filters.money
 templates.env.filters["pay"] = filters.pay
+templates.env.filters["apply_link"] = filters.apply_link
+templates.env.filters["careers_search"] = filters.careers_search
+templates.env.filters["applicants"] = filters.applicants
 templates.env.filters["date"] = lambda v: v.strftime("%d %b") if pd.notna(v) else ""
 
 
@@ -160,6 +164,7 @@ def swipe_page(request: Request):
             job["match"] = None if pd.isna(row["match_%"]) else int(row["match_%"])
             job["missing"] = row["missing"]
             job["have"] = [s for s in job["skills"] if s in prof.skills]
+            job["company_note"] = store.company_note(store.applied_companies(con), job["company"])
         return render(request, "swipe.html", job=job, left=len(queue), has_profile=bool(prof.skills),
                       configured=scheduler.configured(con),
                       can_undo=bool(con.execute("SELECT 1 FROM jobs WHERE swiped_at IS NOT NULL LIMIT 1").fetchone()))
@@ -193,7 +198,7 @@ def undo():
 
 
 # ------------------------------------------------------------------ saved list
-LISTS = ("saved", "research", "applied", "rejected")
+LISTS = ("saved", "research", "applied", "interviewing", "offer", "closed", "rejected")
 
 
 def _list(status: str) -> pd.DataFrame:
@@ -203,14 +208,38 @@ def _list(status: str) -> pd.DataFrame:
         df = skills.add_match(store.load(con, status, description=False), prof.skills, prof.years)
     finally:
         con.close()
-    return df.assign(_day=matching.posted_day(df)).sort_values(["_day", "match_%"], ascending=False, na_position="last").drop(columns="_day")
+    if status in store.PIPELINE:  # where you stand with each application: latest news first
+        return df.sort_values("stage_at", ascending=False, na_position="last")
+    return matching.order(df)
+
+
+def _days_ago(ts) -> int | None:
+    try:
+        return (pd.Timestamp.now("UTC") - pd.Timestamp(ts)).days
+    except (TypeError, ValueError):
+        return None
 
 
 @app.get("/saved", response_class=HTMLResponse)
 def saved(request: Request, status: str = "saved"):
     if status not in LISTS:
         status = "saved"
-    return render(request, "saved.html", jobs=_list(status).to_dict("records"), status=status)
+    con = store.connect()
+    try:
+        due = set(store.follow_ups(con))
+        history = store.applied_companies(con)
+    finally:
+        con.close()
+    df = _list(status)
+    jobs = df.astype(object).where(df.notna(), None).to_dict("records")  # NaN would read as true in templates
+    for j in jobs:
+        j["follow_up"] = j["job_url"] in due
+        j["applied_days"] = _days_ago(j.get("applied_at"))
+        j["stage_days"] = _days_ago(j.get("stage_at"))
+        j["company_note"] = None if status in store.PIPELINE else store.company_note(history, j["company"])
+    if status == "applied":  # the ones to chase first
+        jobs.sort(key=lambda j: not j["follow_up"])
+    return render(request, "saved.html", jobs=jobs, status=status, due=len(due))
 
 
 @app.get("/saved.csv")
@@ -218,7 +247,8 @@ def saved_csv(status: str = "saved"):
     df = _list(status if status in LISTS else "saved")
     out = df.assign(skills=df["skills"].map(", ".join), missing=df["missing"].map(", ".join),
                     salary=[filters.pay(r) for r in df.to_dict("records")])[
-        ["title", "company", "search_city", "match_%", "salary", "exp_min", "exp_max", "date_posted", "skills", "missing", "job_url"]]
+        ["title", "company", "search_city", "match_%", "salary", "exp_min", "exp_max", "date_posted", "skills", "missing",
+         "applicants", "apply_mode", "applied_at", "stage_at", "job_url", "apply_url"]]
     return Response(out.to_csv(index=False), media_type="text/csv",
                     headers={"Content-Disposition": f"attachment; filename={status}-jobs.csv"})
 
@@ -234,6 +264,17 @@ def job_status(request: Request, bg: BackgroundTasks, url: str = Form(...), stat
     finally:
         con.close()
     return back(request, "/saved")
+
+
+@app.post("/job/followed")
+def job_followed(request: Request, url: str = Form(...)):
+    """You chased this application: quiet for another week."""
+    con = store.connect()
+    try:
+        store.followed_up(con, url)
+    finally:
+        con.close()
+    return back(request, "/saved?status=applied")
 
 
 # ------------------------------------------------------------------ analysis
@@ -269,6 +310,11 @@ async def _ingest_resume(file: UploadFile) -> tuple[list[str] | None, str]:
         report = resume_check.analyse(resume_check.read_pdf(data))
     except Exception:
         return None, "Could not read that PDF"
+    try:  # how other kinds of hiring software read it; a bonus, never a reason to refuse the upload
+        rd = ats.compare(ats.read(data), report["parsed"].get("name"))
+        report["readers"] = {**rd, "advice": ats.advice(rd["lost"])}
+    except Exception:
+        logging.getLogger("jobfinder").exception("resume readers check failed")
     found = sorted(skills.extract(text))
     con = store.connect()
     try:
@@ -295,9 +341,27 @@ def resume_view() -> dict | None:
             return None
         prof = matching.Profile(con)
         mkt = resume_check.market(store.load(con, description=False), set(prof.skills), prof.years)
+        scr = _screen(con, prof)
     finally:
         con.close()
-    return {**rep, "market": mkt, "score": resume_check.overall(rep["notes"], mkt)}
+    return {**rep, "market": mkt, "screen": scr, "score": resume_check.overall(rep["notes"], mkt)}
+
+
+def _screen(con, prof) -> dict | None:
+    """The keyword-screen run over scanned postings; cached until the resume or the job set changes."""
+    if not prof.resume_text:
+        return None
+    n, newest = con.execute("SELECT COUNT(*), MAX(first_seen) FROM jobs").fetchone()
+    key = f"{hashlib.sha1(prof.resume_text.encode()).hexdigest()}|{prof.years}|{n}|{newest}"
+    cached = store.get_kv(con, "ats_screen")
+    if cached and cached.get("key") == key:
+        return cached["result"]
+    df = store.load(con).sort_values("first_seen", ascending=False)
+    result = ats.screen(prof.resume_text, df, prof.years)
+    if result:
+        result.pop("per_job")
+    store.set_kv(con, "ats_screen", {"key": key, "result": result})
+    return result
 
 
 @app.get("/resume", response_class=HTMLResponse)

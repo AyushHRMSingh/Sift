@@ -1,27 +1,66 @@
 {% extends "base.html" %}
 {% from "icons.html" import icon %}
 {% block body %}
+{% set TABS = [('saved','To apply'),('research','Research'),('applied','Applied'),('interviewing','Interviewing'),('offer','Offer'),('closed','Closed'),('rejected','Passed')] %}
+{# Where a job can go from each list. "closed" = they said no or went quiet; "rejected" = you passed. #}
+{% set MOVES = {
+  'saved': [('applied','Mark applied'),('research','Move to research'),('new','Back to inbox'),('rejected','Pass')],
+  'research': [('saved','Move to apply'),('applied','Mark applied'),('new','Back to inbox'),('rejected','Pass')],
+  'applied': [('interviewing','Got a reply / interview'),('closed','Rejected or no reply'),('saved','Not applied yet')],
+  'interviewing': [('offer','Got an offer'),('closed','Rejected'),('applied','Back to applied')],
+  'offer': [('interviewing','Back to interviewing'),('closed','Closed')],
+  'closed': [('applied','Reopen'),('interviewing','Back to interviewing')],
+  'rejected': [('saved','Move to apply'),('new','Back to inbox')],
+} %}
 <div class="row" style="margin-bottom:6px">
   <div class="tabs grow" style="margin-bottom:0">
-    {% for s, label in [('saved','To apply'),('research','Research'),('applied','Applied'),('rejected','Passed')] %}
+    {% for s, label in TABS %}
       <a class="{{ 'on' if status == s }}" href="/saved?status={{ s }}">{{ label }} <span class="num mut">{{ counts[s] }}</span></a>
     {% endfor %}
   </div>
   <a class="mut small" href="/saved.csv?status={{ status }}">Export CSV</a>
 </div>
-{% if not jobs %}<p class="mut" style="padding-top:12vh">{{ 'Nothing to research. Use the research button or up arrow while swiping.' if status == 'research' else 'Nothing here yet. Swipe right on jobs you like.' }}</p>{% endif %}
+{% set sent = counts.applied + counts.interviewing + counts.offer + counts.closed %}
+{% if sent %}
+<p class="mut small num" style="margin:4px 0 12px">
+  {{ sent }} applied &rarr; {{ counts.interviewing + counts.offer }} got a reply &rarr; {{ counts.offer }} offer{{ 's' if counts.offer != 1 }}
+  {% if due %}&nbsp;&middot;&nbsp;<a href="/saved?status=applied"><b>{{ due }} to follow up</b></a>{% endif %}
+</p>
+{% endif %}
+{% if not jobs %}<p class="mut" style="padding-top:12vh">{{
+  'Nothing to research. Use the research button or up arrow while swiping.' if status == 'research'
+  else 'Nothing here yet. Swipe right on jobs you like.' if status == 'saved'
+  else 'Nothing here yet.' }}</p>{% endif %}
 {% for j in jobs %}
 <div class="card">
   <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
     <div class="grow"><div style="font-weight:500">{{ j.title }}</div>
-      <div class="mut small">{{ j.company }} &middot; {{ j.search_city }}{% if j.date_posted|string != 'NaT' %} &middot; {{ j.date_posted|date }}{% endif %}{% set pay = j|pay %}{% if pay %} &middot; <span class="pay">{{ pay }}</span>{% endif %}</div></div>
+      <div class="mut small">{{ j.company }} &middot; {{ j.search_city }}{% if j.date_posted is not none %} &middot; {{ j.date_posted|date }}{% endif %}{% set pay = j|pay %}{% if pay %} &middot; <span class="pay">{{ pay }}</span>{% endif %}</div>
+      <div class="mut small">
+        {% set crowd = j.applicants|applicants %}{% if crowd %}{{ crowd }}{% endif %}
+        {% if j.apply_mode == 'easy' %}{{ ' · ' if crowd }}Easy Apply{% elif j.apply_mode == 'offsite' %}{{ ' · ' if crowd }}applies on company site{% elif j.apply_mode == 'wellfound' %}{{ ' · ' if crowd }}apply on Wellfound{% endif %}
+        {% if j.reposted == 1 %} · reposted{% endif %}
+        {% if status in ('applied','interviewing','offer','closed') and j.applied_days is not none %} · applied {{ j.applied_days }}d ago{% endif %}
+        {% if status in ('interviewing','offer','closed') and j.stage_days is not none %} · updated {{ j.stage_days }}d ago{% endif %}
+      </div>
+      {% if j.company_note %}<div class="small" style="margin-top:4px;color:var(--acc)">You applied to {{ j.company }} {{ j.company_note.days }}d ago{% if j.company_note.n > 1 %} ({{ j.company_note.n }} roles){% endif %}. Pick your best fit there rather than every opening.</div>{% endif %}
+      {% if j.follow_up %}<div class="small" style="margin-top:4px;color:var(--acc)"><b>Quiet for a week: worth a short follow-up.</b></div>{% endif %}
+    </div>
     {% if j['match_%'] == j['match_%'] and j['match_%'] is not none %}<div class="num" style="font:400 1.5rem/1 ui-serif,'New York',Georgia,serif">{{ j['match_%']|int }}<span class="mut small">%</span></div>{% endif %}
   </div>
-  {% if j.missing %}<div style="margin-top:8px">{% for s in j.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}</div>{% endif %}
+  {% if j.missing and status in ('saved','research') %}<div style="margin-top:8px">{% for s in j.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}</div>{% endif %}
   <div class="row" style="margin-top:12px">
-    <a class="btn primary" href="{{ j.job_url|safe_url }}" target="_blank" rel="noopener noreferrer">Apply {{ icon("ext") }}</a>
-    {% for s, label in [('applied','Mark applied'),('saved','Move to apply'),('research','Move to research'),('new','Back to inbox'),('rejected','Pass')] if s != status %}
-      <form method="post" action="/job/status"><input type="hidden" name="url" value="{{ j.job_url }}"><input type="hidden" name="status" value="{{ s }}"><button class="link small {{ 'danger' if s == 'rejected' }}">{{ label }}</button></form>
+    {% if status in ('saved','research') %}
+      <a class="btn primary" href="{{ j|apply_link }}" target="_blank" rel="noopener noreferrer">{{ 'Apply on company site' if j.apply_url else 'Apply' }} {{ icon("ext") }}</a>
+      {% if not j.apply_url and j.apply_mode == 'offsite' %}<a class="btn" href="{{ j|careers_search }}" target="_blank" rel="noopener noreferrer">Find on careers site {{ icon("ext") }}</a>{% endif %}
+    {% else %}
+      <a class="btn" href="{{ j.job_url|safe_url }}" target="_blank" rel="noopener noreferrer">Posting {{ icon("ext") }}</a>
+    {% endif %}
+    {% if j.follow_up %}
+      <form method="post" action="/job/followed"><input type="hidden" name="url" value="{{ j.job_url }}"><button class="primary small">Followed up</button></form>
+    {% endif %}
+    {% for s, label in MOVES[status] %}
+      <form method="post" action="/job/status"><input type="hidden" name="url" value="{{ j.job_url }}"><input type="hidden" name="status" value="{{ s }}"><button class="link small {{ 'danger' if s in ('rejected','closed') }}">{{ label }}</button></form>
     {% endfor %}
   </div>
 </div>

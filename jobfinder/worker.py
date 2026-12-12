@@ -7,8 +7,8 @@ what to scan and when (switch "Scans run on" to the laptop worker); this only do
 it fills in missing LinkedIn descriptions."""
 import logging
 import os
-import random
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,12 +41,14 @@ class Sift:
     def __init__(self, url: str, token: str, sleep=time.sleep):
         self.url, self.sleep = url + "/api/worker", sleep
         self.http = requests.Session()
+        self.lock = threading.Lock()  # the LinkedIn threads ask what's known while the main thread uploads
         self.http.headers.update({"Authorization": f"Bearer {token}", "User-Agent": "sift-worker"})
 
     def call(self, method: str, path: str, tries: int = 6, **kw) -> dict:
         for attempt in range(tries):
             try:
-                r = self.http.request(method, self.url + path, timeout=30, **kw)
+                with self.lock:
+                    r = self.http.request(method, self.url + path, timeout=30, **kw)
             except requests.RequestException as e:
                 err = str(e)
             else:
@@ -86,6 +88,13 @@ class RemoteSink:
             added += self.sift.call("POST", f"/scan/{self.scan_id}/jobs", json={"jobs": recs[i:i + 100]})["added"]
         return added
 
+    def known(self, urls: list[str]) -> set[str]:
+        """Jobs Sift already has a description for, so the laptop skips their pages. Called from LinkedIn threads."""
+        try:
+            return set(self.sift.call("POST", "/known", tries=2, json={"urls": list(urls)[:500]})["urls"])
+        except Exception:  # older server or a hiccup: fetch them all
+            return set()
+
     def finish(self, added: int, seen: int, errors: list[str]) -> None:
         self.sift.call("POST", f"/scan/{self.scan_id}/finish", json={"added": added, "seen": seen, "errors": errors})
 
@@ -110,23 +119,19 @@ def do_scan(sift: Sift, cfg: dict) -> dict:
     res = run_scan(cfg["queries"], cfg["cities"], cfg["sites"], cfg["results"], cfg["days"], cfg["full"],
                    pause=cfg["pause"], retries=cfg["retries"], retry_wait=cfg["retry_wait"],
                    progress=lambda m, f: sink.progress(m, f) if hasattr(sink, "scan_id") else None,
-                   sink=sink, linkedin_full=cfg["linkedin_full"])
+                   sink=sink, linkedin_details=cfg["linkedin_full"])
     log.info("scan done: %d new, %d seen, %d errors", res["added"], res["seen"], len(res["errors"]))
     return res
 
 
 def do_descriptions(sift: Sift, cfg: dict, fetch=None, sleep=time.sleep) -> dict:
-    from .descriptions import Blocked, _session, fetch_linkedin
+    from .descriptions import Blocked, fetcher
     urls = sift.call("GET", "/descriptions/pending", params={"limit": DESC_BATCH})["urls"]
     if not urls:
         return {"tried": 0, "filled": 0, "blocked": False}
-    if fetch is None:
-        session = _session(None)
-        fetch = lambda u: fetch_linkedin(session, u)  # noqa: E731
+    fetch = fetch or fetcher(None, sleep)  # paces itself
     items, blocked = [], False
-    for i, url in enumerate(urls):
-        if i:
-            sleep(random.uniform(0.5, 1.5) * max(cfg["pause"], 2))
+    for url in urls:
         try:
             desc = fetch(url)
         except Blocked as e:

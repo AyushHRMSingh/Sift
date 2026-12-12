@@ -65,7 +65,7 @@ th { color:var(--mut); font-size:.75rem; text-transform:uppercase; letter-spacin
 .tag { display:inline-flex; align-items:center; gap:6px; font-size:.85rem; margin:2px 16px 2px 0 }
 .tag::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--fg) }
 .tag.miss { color:var(--mut) } .tag.miss::before { background:none; box-shadow:inset 0 0 0 1px var(--mut) }
-.tabs { display:flex; gap:20px; margin:8px 0 18px } .tabs a { color:var(--mut); transition:color .15s } .tabs a.on, .tabs a:hover { color:var(--fg) } .tabs a.on { box-shadow:0 1.5px 0 var(--fg) }
+.tabs { display:flex; gap:20px; margin:8px 0 18px; overflow-x:auto; white-space:nowrap; scrollbar-width:none } .tabs a { color:var(--mut); transition:color .15s } .tabs a.on, .tabs a:hover { color:var(--fg) } .tabs a.on { box-shadow:0 1.5px 0 var(--fg) }
 </style>
 </head>
 <body>

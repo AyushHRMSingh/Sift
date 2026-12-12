@@ -52,6 +52,43 @@
   <p class="mut small">Anything shown as — or ? here is what a parser would likely leave blank or get wrong, and a recruiter would see the same gap.</p>
 </div>
 
+{% if r.readers %}{% set rd = r.readers %}
+<div class="card">
+  <h3>How different hiring systems read it</h3>
+  <p class="mut small">Applicant tracking systems don't share one parser. Here is your file read four common ways.</p>
+  <div style="overflow-x:auto"><table class="small">
+    <tr><th></th>{% for k, label in rd.readers.items() %}<th class="mut" style="font-weight:400">{{ label }}</th>{% endfor %}</tr>
+    {% for row in rd.rows %}<tr><td>{{ row.field }}</td>{% for k in rd.readers %}<td>{{ '✓' if row[k] else '✗' }}</td>{% endfor %}</tr>{% endfor %}
+    <tr><td>Skills found</td>{% for k in rd.readers %}<td class="num">{{ rd.skills[k] }}</td>{% endfor %}</tr>
+  </table></div>
+  {% for x in rd.lost %}<div class="small" style="margin-top:8px"><span class="err">Lost</span> {{ x.field }} <span class="mut">by {{ x.readers|join(', ') }}</span></div>{% endfor %}
+  {% for a in rd.advice %}<div class="mut small" style="margin-top:6px">{{ a }}</div>{% endfor %}
+  {% if not rd.lost %}<p class="small">Every reader gets the same details out. Good.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if r.screen %}{% set sc = r.screen %}
+<div class="card">
+  <h3>Keyword screens across {{ sc.jobs }} scanned postings</h3>
+  <p class="mut small">Recruiters filter applicants by the posting's own keywords, and many systems match the exact spelling. Each posting is checked for at least {{ (0.6 * 100)|int }}% of its skills as it spells them, plus its experience floor. A simulation, not any vendor's real scoring.</p>
+  <div class="row" style="gap:28px;margin:10px 0 4px">
+    <div><div class="num" style="font:400 2.2rem/1 ui-serif,'New York',Georgia,serif">{{ sc.pass_pct }}%</div><div class="mut small">pass ({{ sc.pass }} of {{ sc.eligible }} you're eligible for)</div></div>
+    <div><div class="num" style="font:400 2.2rem/1 ui-serif,'New York',Georgia,serif">{{ sc.synonym_pct }}%</div><div class="mut small">if spelled the way postings spell it</div></div>
+    {% if sc.knocked %}<div><div class="num" style="font:400 2.2rem/1 ui-serif,'New York',Georgia,serif">{{ sc.knocked }}</div><div class="mut small">ask for more experience</div></div>{% endif %}
+  </div>
+  {% if sc.respell %}
+  <h4 style="margin-top:16px">Spell it their way too</h4>
+  <p class="mut small">You have these skills, but write them differently from most postings. Add their spelling next to yours, e.g. "JavaScript (JS)".</p>
+  <table class="small">{% for f in sc.respell %}<tr><td>{{ f.skill }}</td><td>postings write <b>{{ f.theirs }}</b>, you wrote <span class="mut">{{ f.yours }}</span></td><td class="num mut">{{ f.jobs }} postings</td></tr>{% endfor %}</table>
+  {% endif %}
+  {% if sc.lifts %}
+  <h4 style="margin-top:16px">One skill short</h4>
+  <p class="mut small">Postings you miss by a single keyword. Add one only if you really have it, and show it in a project.</p>
+  <table class="small">{% for l in sc.lifts %}<tr><td>{{ l.skill }}</td><td class="num mut">+{{ l.jobs }} screens</td></tr>{% endfor %}</table>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if r.market %}
 <div class="card">
   <h3>Skills the jobs ask for that you do not list</h3>

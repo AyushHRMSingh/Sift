@@ -38,7 +38,11 @@
     {% if job.exp_min is not none %}{{ '%g'|format(job.exp_min) }}-{{ '%g'|format(job.exp_max) }} yrs experience{% endif %}
     {% if job.date_posted %}&nbsp;&nbsp;Posted {{ job.date_posted[:10] }}{% endif %}
     {% set pay = job|pay %}{% if pay %}&nbsp;&nbsp;<span class="pay">{{ pay }}</span>{% endif %}
+    {% set crowd = job.applicants|applicants %}{% if crowd %}&nbsp;&nbsp;{{ crowd }}{% endif %}
+    {% if job.apply_mode == 'easy' %}&nbsp;&nbsp;Easy Apply{% elif job.apply_mode == 'offsite' or job.apply_url %}&nbsp;&nbsp;Applies on company site{% elif job.apply_mode == 'wellfound' %}&nbsp;&nbsp;Apply on Wellfound{% endif %}
+    {% if job.reposted == 1 %}&nbsp;&nbsp;Reposted{% endif %}
   </p>
+  {% if job.company_note %}<p class="small" style="margin:-6px 0 14px;color:var(--acc)">You applied to {{ job.company }} {{ job.company_note.days }}d ago{% if job.company_note.n > 1 %} ({{ job.company_note.n }} roles){% endif %}. Save only if this one fits better.</p>{% endif %}
   <div>
     {% for s in job.have %}<span class="tag">{{ s }}</span>{% endfor %}
     {% for s in job.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}

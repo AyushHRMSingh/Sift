@@ -12,13 +12,19 @@ from .skills import extract
 
 DB_PATH = settings.DATA_DIR / "jobs.db"
 COLS = ["job_url", "title", "company", "location", "site", "date_posted", "job_type", "job_level",
-        "min_amount", "max_amount", "currency", "interval", "description", "search_city", "search_term"]
-STATUSES = ("new", "saved", "research", "applied", "rejected")
+        "min_amount", "max_amount", "currency", "interval", "description", "search_city", "search_term",
+        "apply_url", "apply_mode", "applicants", "reposted"]
+COL_TYPES = {"applicants": "INTEGER", "reposted": "INTEGER"}
+# new/saved/research/rejected: your call while swiping ("rejected" = you passed).
+# applied -> interviewing -> offer | closed: how it went after you applied ("closed" = they said no or went quiet).
+STATUSES = ("new", "saved", "research", "applied", "interviewing", "offer", "closed", "rejected")
+PIPELINE = ("applied", "interviewing", "offer", "closed")
+FOLLOW_UP_DAYS = 7  # an application quiet for this long gets a follow-up nudge
 MIN_DESC = 50  # shorter descriptions are stubs and are left out of skill statistics
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS jobs (
-    {', '.join(f'{c} TEXT' for c in COLS if c != 'job_url')},
+    {', '.join(f'{c} {COL_TYPES.get(c, "TEXT")}' for c in COLS if c != 'job_url')},
     job_url TEXT PRIMARY KEY,
     first_seen TEXT NOT NULL,
     last_seen TEXT NOT NULL,
@@ -33,7 +39,9 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 """
 # columns added after the first version; ALTERed in if missing
 MIGRATIONS = {"jobs": {"skills": "TEXT", "exp_min": "REAL", "exp_max": "REAL", "swiped_at": "TEXT", "notified": "TEXT", "dupkey": "TEXT",
-                       "interval": "TEXT", "desc_tries": "INTEGER"},
+                       "interval": "TEXT", "desc_tries": "INTEGER", "apply_url": "TEXT", "apply_mode": "TEXT",
+                       "applicants": "INTEGER", "reposted": "INTEGER", "applied_at": "TEXT", "stage_at": "TEXT",
+                       "followed_up_at": "TEXT"},
               "scans": {"errors": "TEXT"}}
 
 
@@ -103,6 +111,23 @@ def _fill_pay(con: sqlite3.Connection, url: str, rec: dict) -> None:
                 (*(rec.get(c) for c in PAY_COLS), url))
 
 
+META_COLS = ("apply_url", "apply_mode", "applicants", "reposted")
+
+
+def _fill_meta(con: sqlite3.Connection, url: str, rec: dict) -> None:
+    """Posting facts from this sighting: the applicant count and repost flag are refreshed (they change), the apply
+    link and mode only filled in when missing."""
+    if rec.get("applicants") is not None or rec.get("reposted") is not None:
+        con.execute("UPDATE jobs SET applicants=COALESCE(?, applicants), reposted=COALESCE(?, reposted) WHERE job_url=?",
+                    (rec.get("applicants"), rec.get("reposted"), url))
+    if rec.get("job_type") or rec.get("job_level"):  # a job page fetched after the search sighting
+        con.execute("UPDATE jobs SET job_type=COALESCE(job_type, ?), job_level=COALESCE(job_level, ?) WHERE job_url=?",
+                    (rec.get("job_type"), rec.get("job_level"), url))
+    if rec.get("apply_url") or rec.get("apply_mode"):
+        con.execute("UPDATE jobs SET apply_url=COALESCE(apply_url, ?), apply_mode=COALESCE(apply_mode, ?) WHERE job_url=?",
+                    (rec.get("apply_url"), rec.get("apply_mode"), url))
+
+
 def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
     """Insert new jobs, refresh last_seen on known ones. Returns number of new jobs."""
     ts, added = now(), 0
@@ -110,6 +135,8 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
         if not rec["job_url"]:
             continue
         rec = {k: (None if v is None else str(v)) for k, v in rec.items()}
+        for k in ("applicants", "reposted"):
+            rec[k] = _int(rec[k])
         cur = con.execute("UPDATE jobs SET last_seen=? WHERE job_url=?", (ts, rec["job_url"]))
         if cur.rowcount == 0:
             key = dupkey(rec["company"], rec["title"], rec["search_city"])
@@ -117,6 +144,7 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
             if twin:  # same job from another board: keep one row, prefer the fuller description
                 con.execute("UPDATE jobs SET last_seen=? WHERE job_url=?", (ts, twin[0]))
                 _fill_pay(con, twin[0], rec)
+                _fill_meta(con, twin[0], rec)
                 if len(rec.get("description") or "") > twin[1]:
                     sk, lo, hi = _derived(rec["title"], rec["description"])
                     con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=? WHERE job_url=?",
@@ -128,6 +156,7 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
             added += 1
             continue
         _fill_pay(con, rec["job_url"], rec)
+        _fill_meta(con, rec["job_url"], rec)
         if rec.get("description"):
             had = con.execute("SELECT COALESCE(description,'') FROM jobs WHERE job_url=?", (rec["job_url"],)).fetchone()[0]
             if not had:
@@ -136,6 +165,21 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
                             (rec["description"], sk, lo, hi, rec["job_url"]))
     con.commit()
     return added
+
+
+def _int(v) -> int | None:
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def described(con: sqlite3.Connection, urls: list[str]) -> set[str]:
+    """Which of these jobs are already stored with a real description (no need to fetch their page again)."""
+    urls = list(urls)
+    return {r[0] for i in range(0, len(urls), 500) for r in con.execute(
+        f"SELECT job_url FROM jobs WHERE LENGTH(COALESCE(description,'')) > {MIN_DESC} "
+        f"AND job_url IN ({','.join('?' * len(urls[i:i + 500]))})", urls[i:i + 500])}
 
 
 def set_description(con: sqlite3.Connection, url: str, description: str | None) -> bool:
@@ -159,7 +203,8 @@ def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.D
     """Jobs as a DataFrame with `skills` as a list and `has_desc` (a real description was captured).
     Skip descriptions unless you need the text: they are most of the database."""
     cols = "*" if description else ", ".join(c for c in COLS if c != "description") + \
-        ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey, desc_tries"
+        ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey, desc_tries, " \
+        "applied_at, stage_at, followed_up_at"
     cols += f", LENGTH(COALESCE(description, '')) > {MIN_DESC} AS has_desc"
     where, args = "", []
     if status:
@@ -191,10 +236,56 @@ def get_job(con: sqlite3.Connection, url: str) -> dict | None:
 
 
 def set_status(con: sqlite3.Connection, url: str, status: str, swipe: bool = False) -> None:
+    """Move a job. The first move into the pipeline records when you applied; every move records when."""
     if status not in STATUSES:
         raise ValueError(status)
-    con.execute("UPDATE jobs SET status=?, swiped_at=? WHERE job_url=?", (status, now() if swipe else None, url))
+    ts = now()
+    applied = ts if status in PIPELINE else None
+    con.execute("UPDATE jobs SET status=?, swiped_at=?, stage_at=?, applied_at=COALESCE(applied_at, ?) WHERE job_url=?",
+                (status, ts if swipe else None, ts, applied, url))
     con.commit()
+
+
+def followed_up(con: sqlite3.Connection, url: str) -> None:
+    """You chased this application: no nudge for another FOLLOW_UP_DAYS."""
+    con.execute("UPDATE jobs SET followed_up_at=? WHERE job_url=?", (now(), url))
+    con.commit()
+
+
+def follow_ups(con: sqlite3.Connection, at: datetime | None = None) -> list[str]:
+    """Applications (applied or interviewing) quiet for FOLLOW_UP_DAYS: no stage change and no follow-up since."""
+    cutoff = ((at or datetime.now(timezone.utc)) - pd.Timedelta(days=FOLLOW_UP_DAYS)).isoformat()
+    return [r[0] for r in con.execute(
+        "SELECT job_url FROM jobs WHERE status IN ('applied', 'interviewing') AND COALESCE(stage_at, applied_at) < ? "
+        "AND (followed_up_at IS NULL OR followed_up_at < ?) ORDER BY COALESCE(stage_at, applied_at)", (cutoff, cutoff))]
+
+
+def _company(name) -> str:
+    return re.sub(r"[^a-z0-9]+", "", re.sub(r"\b(pvt|private|ltd|limited|inc|llp|technologies|solutions)\b", "",
+                                             str(name or "").lower()))
+
+
+def applied_companies(con: sqlite3.Connection, days: int = 60) -> dict[str, dict]:
+    """Companies you applied to lately: normalised name -> {"n": applications, "last": latest applied_at}.
+    Applying to many roles at one company in a short time reads as spray-and-pray; the UI warns before you do."""
+    cutoff = (datetime.now(timezone.utc) - pd.Timedelta(days=days)).isoformat()
+    out: dict[str, dict] = {}
+    for company, at in con.execute("SELECT company, applied_at FROM jobs WHERE applied_at >= ?", (cutoff,)):
+        key = _company(company)
+        if key:
+            e = out.setdefault(key, {"n": 0, "last": at})
+            e["n"] += 1
+            e["last"] = max(e["last"], at)
+    return out
+
+
+def company_note(history: dict[str, dict], company, exclude_self: bool = False) -> dict | None:
+    """{"n", "days"} for the company of a job if you applied there lately, else None."""
+    e = history.get(_company(company))
+    if not e or (exclude_self and e["n"] <= 1):
+        return None
+    days = (datetime.now(timezone.utc) - datetime.fromisoformat(e["last"])).days
+    return {"n": e["n"] - (1 if exclude_self else 0), "days": days}
 
 
 def undo_last_swipe(con: sqlite3.Connection) -> str | None:
@@ -244,7 +335,7 @@ def set_kv(con: sqlite3.Connection, key: str, value) -> None:
     con.commit()
 
 
-_STATUS_RANK = {"applied": 0, "saved": 1, "rejected": 2, "new": 3}
+_STATUS_RANK = {"offer": 0, "interviewing": 0, "applied": 0, "closed": 0, "saved": 1, "research": 1, "rejected": 2, "new": 3}
 
 
 def merge_duplicates(con: sqlite3.Connection) -> int:

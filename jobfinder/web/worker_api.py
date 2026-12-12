@@ -162,6 +162,20 @@ async def scan_finish(scan_id: int, request: Request):
     return {"ok": True}
 
 
+@router.post("/known")
+async def known(request: Request):
+    """Which of these job URLs already have a description here, so the laptop doesn't fetch their pages."""
+    _auth(request)
+    urls = (await _json(request)).get("urls")
+    if not isinstance(urls, list) or len(urls) > 500:
+        raise HTTPException(400, "urls must be a list of at most 500")
+    con = store.connect()
+    try:
+        return {"urls": sorted(store.described(con, [u for u in urls if isinstance(u, str)]))}
+    finally:
+        con.close()
+
+
 @router.get("/descriptions/pending")
 def descriptions_pending(request: Request, limit: int = 10):
     _auth(request)

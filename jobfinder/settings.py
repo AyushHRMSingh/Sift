@@ -65,7 +65,7 @@ DEFAULT_SCAN = {
     "results": 30,
     "days": 7,          # lookback for the first/manual scan; scheduled runs only look back since the last scan
     "full_descriptions": True,
-    "pause_seconds": 60,         # between searches and between LinkedIn result pages, +-50% jitter; LinkedIn blocks bursts
+    "pause_seconds": 60,         # between the JobSpy boards' searches (capped at 5s); LinkedIn paces itself (linkedin.py)
     "retries": 3,                # extra rounds for searches a board refused
     "retry_wait_minutes": 30,    # wait before each retry round
     "scanner": "server",         # "server" scans by itself; "laptop" leaves scans and descriptions to the worker

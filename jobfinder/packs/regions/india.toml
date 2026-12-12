@@ -9,7 +9,7 @@ google_term = "{term} jobs near {city}, India since last week"
 indeed_country = "India"
 
 # Job boards offered on the Scan page; `default_sites` are ticked on a fresh install.
-sites = ["indeed", "linkedin", "naukri", "google"]
+sites = ["indeed", "linkedin", "wellfound", "naukri", "google"]
 default_sites = ["indeed", "linkedin"]
 
 # Resume education lines are recognised by these degree names (regex).

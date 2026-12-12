@@ -7,7 +7,7 @@ from tests.conftest import make_jobs
 
 def _scan(search, **kw):
     sleeps = []
-    res = run_scan(["python developer"], ["Pune"], ["linkedin", "indeed"], full=False, pause=0, retries=2,
+    res = run_scan(["python developer"], ["Pune"], ["naukri", "indeed"], full=False, pause=0, retries=2,
                    retry_wait=600, sleep=sleeps.append, search=search, **kw)
     return res, sleeps
 
@@ -17,20 +17,21 @@ def test_blocked_board_is_retried_alone_after_a_wait(con):
 
     def search(term, city, boards, *a):
         calls.append(list(boards))
-        if boards == ["linkedin"] and calls.count(["linkedin"]) == 1:
-            return pd.DataFrame(), {"linkedin": "response status code 429"}
+        if len(calls) == 1:
+            return make_jobs({"site": "indeed", "title": "Python Dev 1", "job_url": "https://example.com/1"}), \
+                {"naukri": "response status code 429"}
         return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}", "job_url": f"https://example.com/{len(calls)}"}), {}
 
     res, sleeps = _scan(search)
-    assert calls == [["indeed"], ["linkedin"], ["linkedin"]]  # passed on the quick retry
-    assert 600 not in sleeps and any(30 <= s <= 60 for s in sleeps)
+    assert calls == [["naukri", "indeed"], ["naukri"]]  # only the refused board, after the wait
+    assert 600 in sleeps
     assert res["errors"] == [] and res["added"] == 2
 
 
 def test_board_still_blocked_after_all_retries_is_reported(con):
-    res, sleeps = _scan(lambda *a: (pd.DataFrame(), {"linkedin": "429"}))
+    res, sleeps = _scan(lambda *a: (pd.DataFrame(), {"naukri": "429"}))
     assert sleeps.count(600) == 2
-    assert res["errors"] == ["python developer · Pune · linkedin: 429"]
+    assert res["errors"] == ["python developer · Pune · naukri: 429"]
 
 
 def test_crashing_search_does_not_abort_and_is_retried(con):
@@ -43,8 +44,8 @@ def test_crashing_search_does_not_abort_and_is_retried(con):
         return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}", "job_url": f"https://example.com/{len(calls)}"}), {}
 
     res, _ = _scan(search)
-    assert calls == [["indeed"], ["linkedin"], ["indeed"]]  # only the crashed board is retried
-    assert res["errors"] == [] and res["added"] == 2
+    assert calls == [["naukri", "indeed"], ["naukri", "indeed"]]
+    assert res["errors"] == [] and res["added"] == 1
 
 
 def _blank_linkedin_job(con, url="https://www.linkedin.com/jobs/view/123"):
@@ -87,19 +88,6 @@ def test_live_proxies_drops_offline_ones_and_keeps_direct():
     assert proxies.live(["localhost", "127.0.0.1:8881", "u:p@127.0.0.1:8882"], check=check) == ["localhost", "127.0.0.1:8881"]
     assert proxies.live(["http://127.0.0.1:8882"], check=check) is None  # all down: go direct
     assert proxies._addr("http://user:pa:ss@host.example:3128") == ("host.example", 3128)
-
-
-def test_linkedin_searches_never_fetch_job_pages_but_other_boards_do():
-    from jobfinder.scan import _search
-    calls = []
-
-    def scrape(group, term, city, n, days, fetch, region, proxies):
-        calls.append((group, fetch))
-        return make_jobs({"site": group[0]}), ({"linkedin": "429"} if group == ["linkedin"] else {})
-
-    df, errors = _search("python", "Pune", ["linkedin", "indeed", "naukri"], 30, 7, True, None, scrape=scrape)
-    assert calls == [(["indeed", "naukri"], True), (["linkedin"], False)]
-    assert sorted(df["site"]) == ["indeed", "linkedin"] and errors == {"linkedin": "429"}
 
 
 def test_parse_times_cleans_input():
@@ -161,57 +149,3 @@ def test_scan_itself_no_longer_fetches_descriptions(con):
     assert "descriptions" not in res
 
 
-def test_linkedin_result_pages_follow_the_scan_pause():
-    from jobspy.linkedin import LinkedIn
-    from jobfinder.scan import pace_linkedin
-    pace_linkedin(60)
-    assert LinkedIn.delay == (30.0, 90.0)
-    pace_linkedin(0)
-    assert LinkedIn.delay == (3.0, 7.0)  # never faster than JobSpy's own pacing
-
-
-def test_linkedin_ip_that_gets_blocked_rests_for_the_round(con, monkeypatch):
-    import jobfinder.scan as scan
-    monkeypatch.setattr(scan, "live_proxies", lambda: ["localhost", "127.0.0.1:8881"])
-    used = []
-
-    def search(term, city, boards, n, days, full, region, proxies):
-        if boards == ["linkedin"]:
-            used.append(proxies[0])
-            if proxies == ["localhost"]:
-                return pd.DataFrame(), {"linkedin": "429"}
-        return make_jobs({"job_url": f"https://example.com/{term}{city}{len(used)}"}), {}
-
-    run_scan(["a", "b", "c", "d"], ["Pune"], ["linkedin"], full=False, pause=0, retries=0, sleep=lambda s: None,
-             search=search)
-    # localhost: first try + 2 quick retries, then rested; the work IP takes the rest
-    assert used == ["localhost"] * 3 + ["127.0.0.1:8881"] * 3
-
-
-def test_linkedin_skipped_once_every_ip_is_blocked(con):
-    asked = []
-
-    def search(term, city, boards, *a):
-        if boards == ["linkedin"]:
-            asked.append(term)
-            return pd.DataFrame(), {"linkedin": "429"}
-        return pd.DataFrame(), {}
-
-    res = run_scan(["a", "b", "c"], ["Pune"], ["linkedin", "indeed"], full=False, pause=0, retries=0,
-                   sleep=lambda s: None, search=search)
-    assert asked == ["a"] * 3  # no proxies: one direct IP; 2 quick retries, then left alone
-    assert sum("skipped" in m for m in res["errors"]) == 2
-
-
-def test_board_blocked_through_quick_retries_waits_for_the_next_round(con):
-    calls = []
-
-    def search(term, city, boards, *a, **kw):
-        calls.append(list(boards))
-        if boards == ["linkedin"] and calls.count(["linkedin"]) <= 3:
-            return pd.DataFrame(), {"linkedin": "429"}
-        return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}",
-                          "job_url": f"https://example.com/{len(calls)}"}), {}
-
-    res, sleeps = _scan(search)
-    assert calls.count(["linkedin"]) == 4 and 600 in sleeps and res["errors"] == []

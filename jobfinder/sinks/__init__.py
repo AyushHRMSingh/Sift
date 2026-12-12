@@ -25,7 +25,8 @@ class Sink(ABC):
         """Called when a saved job changes status (applied/rejected). Optional."""
 
     def push_reminder(self, counts: dict) -> None:
-        """Called at the reminder times with {"saved": jobs to apply to, "queue": jobs left to swipe}. Optional."""
+        """Called at the reminder times with {"saved": jobs to apply to, "queue": jobs left to swipe,
+        "follow_up": applications quiet for a week}. Optional."""
 
 
 def register(cls: type[Sink]) -> type[Sink]:

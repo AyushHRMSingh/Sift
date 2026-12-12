@@ -83,7 +83,7 @@ def refetch_round() -> dict | None:
                 or not pending(con, 1):
             return None
         state.update(running=True, message="fetching missing descriptions", progress=0.0)
-        res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(), pause=cfg["pause_seconds"] / 2,
+        res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(),
                       progress=lambda msg, f: state.update(message=msg, progress=f))
         log.info("description refetch: %s", res)
         return res
@@ -184,20 +184,22 @@ def due_slots(now: datetime, sent: dict, times: list[str], grace_min: int = 10) 
 
 
 def send_reminders(con, now: datetime) -> list[str]:
-    """Twice-daily digest: jobs waiting to be applied to, and jobs waiting in the swipe queue.
-    Stays quiet when both are zero."""
+    """Twice-daily digest: jobs waiting to be applied to, jobs waiting in the swipe queue, and applications quiet
+    long enough to follow up. Stays quiet when all are zero."""
     sent = store.get_kv(con, "reminders_sent", {}) or {}
     slots = due_slots(now, sent, settings.REMINDER_TIMES)
     if not slots:
         return []
     counts = {"saved": store.counts(con)["saved"],
-              "queue": len(matching.ranked(store.load(con, "new", description=False), matching.Profile(con)))}
+              "queue": len(matching.ranked(store.load(con, "new", description=False), matching.Profile(con))),
+              "follow_up": len(store.follow_ups(con))}
+    anything = any(counts.values())
     for t in slots:
         sent[t] = now.date().isoformat()
-        if counts["saved"] or counts["queue"]:
+        if anything:
             sinks.notify("reminder", counts)
     store.set_kv(con, "reminders_sent", sent)
-    return slots if counts["saved"] or counts["queue"] else []
+    return slots if anything else []
 
 
 def reminder_tz() -> str:

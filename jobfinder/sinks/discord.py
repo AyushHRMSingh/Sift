@@ -46,6 +46,10 @@ class DiscordSink(Sink):
             lines.append(f"{counts['saved']} to apply: {settings.PUBLIC_URL}/saved" if settings.PUBLIC_URL else f"{counts['saved']} to apply")
         if counts["queue"]:
             lines.append(f"{counts['queue']} in the swipe queue: {settings.PUBLIC_URL}/" if settings.PUBLIC_URL else f"{counts['queue']} in the swipe queue")
+        if counts.get("follow_up"):
+            n = counts["follow_up"]
+            text = f"{n} application{'s' if n != 1 else ''} quiet for a week: worth a follow-up"
+            lines.append(f"{text}: {settings.PUBLIC_URL}/saved?status=applied" if settings.PUBLIC_URL else text)
         _post(self.url, {"content": "\n".join(lines), "allowed_mentions": {"parse": []}})
 
     def test(self) -> None:

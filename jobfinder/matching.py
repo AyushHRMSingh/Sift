@@ -22,8 +22,32 @@ def posted_day(df: pd.DataFrame) -> pd.Series:
     return df["date_posted"].astype("datetime64[ns]").fillna(seen.astype("datetime64[ns]")).dt.normalize()
 
 
+CROWD = ((200, 25), (50, 10))  # applicants >= n: points off the match; few or unknown applicants cost nothing
+REPOSTED = 15                  # reposted listings are often stale or perpetually open
+
+
+def worth(df: pd.DataFrame) -> pd.Series:
+    """How worth applying a job is: its match %, less points for a crowded or reposted listing. Applying early,
+    while few have, gets noticeably more replies. Without a profile every match counts as 50."""
+    score = pd.to_numeric(df.get("match_%"), errors="coerce").fillna(50) if "match_%" in df else pd.Series(50.0, df.index)
+    n = pd.to_numeric(df["applicants"], errors="coerce") if "applicants" in df else pd.Series(float("nan"), df.index)
+    for at_least, off in CROWD:
+        score = score.where(~(n >= at_least), score - off)
+        n = n.where(~(n >= at_least))  # each job pays one band only
+    reposted = pd.to_numeric(df["reposted"], errors="coerce").fillna(0) if "reposted" in df else 0
+    return score - REPOSTED * (reposted > 0)
+
+
+def order(df: pd.DataFrame) -> pd.DataFrame:
+    """Freshest day first; within a day, most worth applying first. Time matters more than fit."""
+    if not len(df):
+        return df
+    return df.assign(_day=posted_day(df), worth=worth(df)).sort_values(
+        ["_day", "worth"], ascending=False, na_position="last").drop(columns="_day")
+
+
 def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> pd.DataFrame:
-    """Freshest first, best match within a day: time matters more than fit."""
+    """The swipe queue: fresh, not waiting on a description, not far too senior, in `order`."""
     if len(df):
         df = df.assign(_day=posted_day(df))
         if settings.STALE_DAYS:
@@ -39,4 +63,4 @@ def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> 
     df = skills.add_match(df, profile.skills, profile.years)
     if hide_senior_exp and profile.years is not None:
         df = df.loc[df["exp_ok"]]
-    return df.sort_values(["_day", "match_%"], ascending=False, na_position="last").drop(columns="_day")
+    return order(df.drop(columns="_day"))
