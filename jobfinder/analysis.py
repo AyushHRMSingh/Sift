@@ -4,7 +4,7 @@ from statistics import median
 
 import pandas as pd
 
-from . import packs
+from . import packs, skills
 
 STRONG = 60          # match % that counts as a real fit
 MIN_TREND_JOBS = 30  # jobs needed in each week before trends are shown
@@ -105,7 +105,7 @@ def analyze(df: pd.DataFrame, mine: list[str], years: float | None) -> dict:
     if mine:
         scored = []
         for r in rows:
-            ok = years is None or r["exp_min"] is None or pd.isna(r["exp_min"]) or r["exp_min"] <= years + 1
+            ok = years is None or r["exp_min"] is None or pd.isna(r["exp_min"]) or r["exp_min"] <= skills.reach(years)
             scored.append((r, ok, _match(r["skillset"], have)))
         eligible = [(r, m) for r, ok, m in scored if ok]
         strong = [(r, m) for r, m in eligible if m >= STRONG]

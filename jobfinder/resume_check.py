@@ -308,7 +308,7 @@ def score(notes: list[dict], area: str) -> int:
 def market(df, mine: set[str], years: float | None = None, n: int = 8) -> dict | None:
     """How well the resume covers what postings ask for, and the biggest gaps. None when there is too little data."""
     if len(df) and years is not None:
-        df = df[df["exp_min"].isna() | (df["exp_min"] <= years + 1)]
+        df = df[df["exp_min"].isna() | (df["exp_min"] <= skillmod.reach(years))]
     d = skillmod.demand(df) if len(df) else None
     if d is None or d.empty or int(d["jobs"].max()) < 20:
         return None

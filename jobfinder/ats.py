@@ -185,7 +185,7 @@ def screen(resume: str, jobs: pd.DataFrame, years: float | None = None) -> dict 
         literal = {s for s, form in spelled.items() if _has(flat, form)}
         have = {s for s in want if s in mine}
         need = max(1, round(PASS_SHARE * len(want)))
-        too_senior = years is not None and pd.notna(j.get("exp_min")) and j["exp_min"] > years + 1
+        too_senior = years is not None and pd.notna(j.get("exp_min")) and j["exp_min"] > skillmod.reach(years)
         ok_literal, ok_skill = len(literal) >= need, len(have) >= need
         knocked += too_senior
         literal_pass += ok_literal and not too_senior

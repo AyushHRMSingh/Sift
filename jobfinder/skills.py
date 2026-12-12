@@ -54,6 +54,16 @@ def pdf_text(file) -> str:
     return normalize("\n".join((p.extract_text() or "") for p in PdfReader(file).pages[:25]))
 
 
+STRETCH_FROM = 3  # years of experience from which a posting asking one year more still counts as within reach
+
+
+def reach(years: float) -> float:
+    """The highest minimum experience a posting may ask for and still be shown. Early-career people (under 3 years)
+    are held to the posting's stated minimum: that rung is the hardest to get past, and an application a screen
+    rejects on years alone is wasted. From 3 years a posting asking one year more is kept as a stretch."""
+    return years + 1 if years >= STRETCH_FROM else years
+
+
 def add_match(df: pd.DataFrame, mine: list[str], years: float | None = None) -> pd.DataFrame:
     """match_% = share of a job's detected skills you have (floor of 5 so 1-skill postings can't hit 100%);
     missing = skills you lack; exp_ok = the posting's minimum experience is within reach."""
@@ -62,7 +72,7 @@ def add_match(df: pd.DataFrame, mine: list[str], years: float | None = None) -> 
     df["missing"] = df["skills"].map(lambda s: [x for x in s if x not in have])
     df["match_%"] = df["skills"].map(lambda s: round(100 * len(have & set(s)) / max(len(s), 5)) if s else None)
     if years is not None:
-        df["exp_ok"] = df["exp_min"].map(lambda m: m is None or pd.isna(m) or m <= years + 1).astype(bool)  # empty map gives float64, which df[...] reads as column labels
+        df["exp_ok"] = df["exp_min"].map(lambda m: m is None or pd.isna(m) or m <= reach(years)).astype(bool)  # empty map gives float64, which df[...] reads as column labels
     return df
 
 

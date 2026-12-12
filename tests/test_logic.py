@@ -21,9 +21,13 @@ def test_match_floor_prevents_one_skill_hundred_percent():
     assert out["missing"][1] == ["SQL", "AWS", "Git", "Docker"]
 
 
-def test_experience_gate_allows_none_and_one_year_of_slack():
-    df = pd.DataFrame({"skills": [["Python"]] * 3, "exp_min": [None, 2.0, 4.0]})
-    assert skills.add_match(df, ["Python"], years=1.0)["exp_ok"].tolist() == [True, True, False]
+def test_experience_gate_is_strict_early_and_stretches_one_year_from_three():
+    df = pd.DataFrame({"skills": [["Python"]] * 4, "exp_min": [None, 2.0, 3.0, 4.0]})
+    gate = lambda years: skills.add_match(df, ["Python"], years=years)["exp_ok"].tolist()
+    assert gate(1.0) == [True, False, False, False]  # 0-2 years: the posting's minimum is the bar
+    assert gate(2.0) == [True, True, False, False]   # "3-5 yrs" is hidden at 2 years
+    assert gate(3.0) == [True, True, True, True]     # from 3 years, one year of stretch
+    assert skills.reach(2.9) == 2.9 and skills.reach(3) == 4
 
 
 def test_ranked_hides_stale_and_too_senior_and_sorts_by_match(con):
