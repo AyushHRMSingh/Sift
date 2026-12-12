@@ -64,6 +64,9 @@ def pace_linkedin(pause: float) -> None:
         pass
 
 
+LINKEDIN_QUICK_RETRIES = 2  # same search again after 30-60s before treating the IP as blocked
+
+
 class LinkedInGate:
     """Hands out one IP per LinkedIn search, taking turns. An IP LinkedIn blocks gets no more LinkedIn
     searches this round: knocking again only stretches the block. None means a direct connection."""
@@ -154,13 +157,21 @@ def run_scan(queries, cities, sites, n=30, days=7, full=True, pause=20.0, retrie
                     bad["linkedin"] = "skipped: LinkedIn blocked every IP this round"
                 else:
                     asked_linkedin = True
-                    try:
-                        df, err = search(term, city, ["linkedin"], n, days, full, region, None if ip is None else [ip],
-                                         **({"linkedin_full": True} if linkedin_full else {}))
-                        k, a = keep(df, city, term)
-                        seen, added = seen + k, added + a
-                    except Exception as e:
-                        err = {"linkedin": str(e)}
+                    for attempt in range(LINKEDIN_QUICK_RETRIES + 1):
+                        if attempt:  # LinkedIn's 429s come and go: the same request often passes a minute later
+                            if progress:
+                                progress(f"{term} · {city}: LinkedIn said wait; trying again shortly", i / len(todo))
+                            sleep(random.uniform(30, 60))
+                        try:
+                            df, err = search(term, city, ["linkedin"], n, days, full, region,
+                                             None if ip is None else [ip],
+                                             **({"linkedin_full": True} if linkedin_full else {}))
+                            k, a = keep(df, city, term)
+                            seen, added = seen + k, added + a
+                        except Exception as e:
+                            err = {"linkedin": str(e)}
+                        if "linkedin" not in err:
+                            break
                     if "linkedin" in err:
                         gate.block(ip)
                         bad["linkedin"] = err["linkedin"]

@@ -22,8 +22,9 @@ def test_blocked_board_is_retried_alone_after_a_wait(con):
         return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}", "job_url": f"https://example.com/{len(calls)}"}), {}
 
     res, sleeps = _scan(search)
-    assert calls == [["indeed"], ["linkedin"], ["linkedin"]]
-    assert 600 in sleeps and res["errors"] == [] and res["added"] == 2
+    assert calls == [["indeed"], ["linkedin"], ["linkedin"]]  # passed on the quick retry
+    assert 600 not in sleeps and any(30 <= s <= 60 for s in sleeps)
+    assert res["errors"] == [] and res["added"] == 2
 
 
 def test_board_still_blocked_after_all_retries_is_reported(con):
@@ -183,7 +184,8 @@ def test_linkedin_ip_that_gets_blocked_rests_for_the_round(con, monkeypatch):
 
     run_scan(["a", "b", "c", "d"], ["Pune"], ["linkedin"], full=False, pause=0, retries=0, sleep=lambda s: None,
              search=search)
-    assert used == ["localhost", "127.0.0.1:8881", "127.0.0.1:8881", "127.0.0.1:8881"]
+    # localhost: first try + 2 quick retries, then rested; the work IP takes the rest
+    assert used == ["localhost"] * 3 + ["127.0.0.1:8881"] * 3
 
 
 def test_linkedin_skipped_once_every_ip_is_blocked(con):
@@ -197,5 +199,19 @@ def test_linkedin_skipped_once_every_ip_is_blocked(con):
 
     res = run_scan(["a", "b", "c"], ["Pune"], ["linkedin", "indeed"], full=False, pause=0, retries=0,
                    sleep=lambda s: None, search=search)
-    assert asked == ["a"]  # no proxies: one direct IP, blocked on the first search, left alone after
+    assert asked == ["a"] * 3  # no proxies: one direct IP; 2 quick retries, then left alone
     assert sum("skipped" in m for m in res["errors"]) == 2
+
+
+def test_board_blocked_through_quick_retries_waits_for_the_next_round(con):
+    calls = []
+
+    def search(term, city, boards, *a, **kw):
+        calls.append(list(boards))
+        if boards == ["linkedin"] and calls.count(["linkedin"]) <= 3:
+            return pd.DataFrame(), {"linkedin": "429"}
+        return make_jobs({"site": boards[0], "title": f"Python Dev {len(calls)}",
+                          "job_url": f"https://example.com/{len(calls)}"}), {}
+
+    res, sleeps = _scan(search)
+    assert calls.count(["linkedin"]) == 4 and 600 in sleeps and res["errors"] == []
