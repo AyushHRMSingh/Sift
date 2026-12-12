@@ -129,6 +129,10 @@ def test_resume_page_and_api(authed):
                     follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/resume"
     page = authed.get("/resume").text
-    assert "Fix first" in page and "asha.rao@example.com" in page and "Acme Labs" in page
+    assert "Fix first" in page and "asha.rao@example.com" in page
+    # extracted by the OpenResume port: this role line has 8+ words without digits, so OpenResume reads it as a
+    # description and finds no title; and "Job Tracker" contains "job", so it is taken for a section heading
+    assert "What OpenResume's parser extracts" in page and "No job title found" in page
+    assert "Job Tracker" in page
     bad = authed.post("/resume/upload", files={"file": ("cv.pdf", b"nope")}, follow_redirects=False)
     assert "PDF" in bad.headers["location"]

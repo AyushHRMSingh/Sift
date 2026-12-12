@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import ats, matching, packs, resume_check, settings, sinks, skills, store
+from .. import ats, matching, openresume, packs, resume_check, settings, sinks, skills, store
 from ..analysis import analyze
 from . import api, auth, filters, scheduler, security, worker_api
 
@@ -307,7 +307,12 @@ async def _ingest_resume(file: UploadFile) -> tuple[list[str] | None, str]:
         return None, "Upload a PDF under 5MB"
     try:
         text = skills.pdf_text(io.BytesIO(data))
-        report = resume_check.analyse(resume_check.read_pdf(data))
+        try:  # the real OpenResume parser, ported; Sift's own rough rules stand in if it fails on an odd PDF
+            ors = openresume.parse(data)
+        except Exception:
+            logging.getLogger("jobfinder").exception("OpenResume parse failed")
+            ors = None
+        report = resume_check.analyse(resume_check.read_pdf(data), ors)
     except Exception:
         return None, "Could not read that PDF"
     try:  # how other kinds of hiring software read it; a bonus, never a reason to refuse the upload

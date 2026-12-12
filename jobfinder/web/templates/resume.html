@@ -37,15 +37,16 @@
 
 {% set p = r.parsed %}
 <div class="card">
-  <h3>What a parser would extract</h3>
+  <h3>{% if p.parser %}What OpenResume's parser extracts{% else %}What a parser would extract{% endif %}</h3>
+  {% if p.parser %}<p class="mut small">OpenResume is an open-source parser that works like a basic applicant tracking system. Sift runs a port of its code that gives the same results as <a href="https://www.open-resume.com/resume-parser" target="_blank" rel="noopener">open-resume.com/resume-parser</a>. Commercial systems (Workday, Greenhouse, iCIMS) keep theirs secret and may do better or worse, so treat each miss as a risk, not a verdict.</p>{% endif %}
   <table class="small">
     <tr><th style="width:110px">Name</th><td>{{ p.name or '—' }}</td></tr>
     <tr><th>Email</th><td>{{ p.contact.email or '—' }}</td></tr>
     <tr><th>Phone</th><td>{{ p.contact.phone or '—' }}</td></tr>
     <tr><th>Links</th><td>{{ p.links|join(', ') or '—' }}</td></tr>
     <tr><th>Sections</th><td>{{ p.sections|join(', ') or '—' }}</td></tr>
-    <tr><th>Roles</th><td>{% for e in p.experience %}<div>{{ e.title or '?' }} <span class="mut">at</span> {{ e.company or '?' }} <span class="mut">({{ e['from'] }} – {{ e.to }})</span></div>{% else %}—{% endfor %}</td></tr>
-    <tr><th>Education</th><td>{% for e in p.education %}<div>{{ e.line }}</div>{% else %}—{% endfor %}</td></tr>
+    <tr><th>Roles</th><td>{% for e in p.experience %}<div style="margin-bottom:4px">{% if e.date is defined %}<span class="mut">Title</span> {{ e.title or '—' }}<br><span class="mut">Company</span> {{ e.company or '—' }}<br><span class="mut">Dates</span> {{ e.date or '—' }}{% else %}{{ e.title or '?' }} <span class="mut">at</span> {{ e.company or '?' }} <span class="mut">({{ e['from'] }} – {{ e.to }})</span>{% endif %}</div>{% else %}—{% endfor %}</td></tr>
+    <tr><th>Education</th><td>{% for e in p.education %}<div>{{ e.line }}{% if e.date %} <span class="mut">({{ e.date }})</span>{% endif %}{% if e.gpa is defined %} <span class="mut">· GPA {{ e.gpa or '—' }}</span>{% endif %}</div>{% else %}—{% endfor %}</td></tr>
     <tr><th>Skills</th><td>{% for k in p.skills %}<span class="tag">{{ k }}</span>{% else %}—{% endfor %}</td></tr>
     <tr><th>Points</th><td class="num">{{ p.bullets }} bullet lines &middot; {{ r.words }} words &middot; {{ r.pages }} page{{ 's' if r.pages != 1 }}</td></tr>
   </table>

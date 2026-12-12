@@ -15,7 +15,7 @@ No accounts. No cloud. No LLMs.
 ![Python](https://img.shields.io/badge/python-3.12-1a1917?style=flat-square&logo=python&logoColor=ecebe6)
 ![FastAPI](https://img.shields.io/badge/FastAPI-1a1917?style=flat-square&logo=fastapi&logoColor=ecebe6)
 ![SQLite](https://img.shields.io/badge/SQLite-1a1917?style=flat-square&logo=sqlite&logoColor=ecebe6)
-[![License: MIT](https://img.shields.io/badge/license-MIT-c8452c?style=flat-square)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-c8452c?style=flat-square)](LICENSE)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-yes-c8452c?style=flat-square)
 
 [Quick start](#-quick-start) · [Features](#-features) · [Deploy](#-run-on-a-server) · [Configure](#%EF%B8%8F-configuration) · [Security](#-security)
@@ -250,6 +250,8 @@ jobfinder/
 | [Jinja2](https://github.com/pallets/jinja), [itsdangerous](https://github.com/pallets/itsdangerous) | BSD-3 | templates, signed session cookie |
 | [python-multipart](https://github.com/Kludex/python-multipart) | Apache-2.0 | form and file uploads |
 | [pypdf](https://github.com/py-pdf/pypdf) | BSD-3 | resume parsing |
+| [pdfminer.six](https://github.com/pdfminer/pdfminer.six) | MIT | reading resume text with fonts and positions |
+| [OpenResume](https://github.com/xitanggg/open-resume) | AGPL-3.0 | resume parser, ported to Python in `jobfinder/openresume.py` |
 | [pandas](https://github.com/pandas-dev/pandas) | BSD-3 | data handling |
 | [Lucide](https://lucide.dev) | ISC | UI icons (inlined SVG) |
 
@@ -257,7 +259,9 @@ jobfinder/
 
 ## ⚖️ License & disclaimer
 
-MIT, see [LICENSE](LICENSE).
+Copyright (c) 2026 Ayush Singh. Licensed under the GNU Affero General Public License v3.0, see [LICENSE](LICENSE). Versions released before this change remain available under MIT.
+
+`jobfinder/openresume.py` is a port of [OpenResume](https://github.com/xitanggg/open-resume)'s resume parser, which is AGPL-3.0; that is why Sift is AGPL. If you run a modified Sift as a service for other people, the license asks you to offer them its source.
 
 Sift scrapes public job listings through JobSpy. Scraping may violate the terms of service of the sites involved (LinkedIn and Indeed in particular). It is meant for personal use at low volume; you are responsible for how you use it. Not affiliated with any job board.
 

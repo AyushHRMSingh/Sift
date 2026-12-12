@@ -136,7 +136,49 @@ def _f(level: str, area: str, msg: str, fix: str = "") -> dict:
     return {"level": level, "area": area, "msg": msg, "fix": fix}
 
 
-def analyse(doc: dict) -> dict:
+def openresume_notes(ors: dict) -> list[dict]:
+    """What OpenResume's parser (a real, open ATS-style parser, see openresume.py) failed to get."""
+    out, prof = [], ors["profile"]
+    f = ors["found"]
+    for key, label in (("work", "Experience"), ("education", "Education"), ("skills", "Skills")):
+        if not f[key]:
+            out.append(_f("warn" if key == "work" and f["projects"] else "fail", "parse",
+                          f"The parser found no {label} section.",
+                          f"Give it its own line with a heading containing '{label}', ideally bold and in capitals "
+                          f"(e.g. {label.upper()}). Section headings found: " + (", ".join(ors["sections"]) or "none") + "."))
+    if not prof["email"]:
+        out.append(_f("fail", "parse", "The parser found no email address.", "Put it as plain text near the top."))
+    if not prof["phone"]:
+        out.append(_f("warn", "parse", "The parser found no phone number.",
+                      "It only recognises 10-digit numbers written 3-3-4, e.g. 987-654-3210 or (987) 654-3210; "
+                      "'+91 98765 43210' is missed. A recruiter can still read it."))
+    if not prof["name"]:
+        out.append(_f("warn", "parse", "The parser could not find your name.",
+                      "Put only your name on the first line, in letters only (no numbers or symbols), bold or in capitals."))
+    for w in ors["work"]:
+        label = w["title"] or w["company"] or "a role"
+        if w["title"] and w["title"] == w["company"]:
+            out.append(_f("warn", "parse", f"'{label[:70]}' was read as both the job title and the company.",
+                          "This parser can't split one run of text: put the company and the title on separate lines "
+                          "(company in bold), with the dates on the same line as either."))
+        elif not w["title"]:
+            out.append(_f("warn", "parse", f"No job title found for '{label[:70]}'.",
+                          "It recognises a title by a word like Engineer, Developer, Intern, Analyst, Manager. "
+                          "'SDE' or 'Software Development' alone is not enough."))
+        if not w["date"]:
+            out.append(_f("warn", "parse", f"No dates found for '{label[:70]}'.",
+                          "Write them like 'June 2023 – Present' on the role's first lines."))
+    if not ors["bold_fonts"]:
+        out.append(_f("warn", "parse", "No text is recognised as bold.",
+                      "This parser spots bold by the font's name containing 'Bold' and uses it to find your name, "
+                      "headings and companies. LaTeX's default bold (CMBX) and some fonts don't say so. Fonts in this "
+                      "file: " + ", ".join(sorted({x.split("+")[-1] for x in ors["fonts"]})[:6]) + "."))
+    return out
+
+
+def analyse(doc: dict, ors: dict | None = None) -> dict:
+    """`ors` is OpenResume's parse of the same file (openresume.parse); when given, the parser-related findings and
+    the extracted fields come from it rather than from this module's own rough rules."""
     text = "\n".join(doc["plain"])
     # Plain extraction can come out one word per line (common with LaTeX/Canva exports); the layout pass
     # rebuilds real lines from word positions, so parse structure from that.
@@ -162,8 +204,17 @@ def analyse(doc: dict) -> dict:
     edu = [{"line": ln[:110], "year": (re.findall(r"(?:19|20)\d\d", ln) or [None])[-1]}
            for ln in secs.get("education", []) if packs.active().region.degree_re.search(ln)]
     found_skills = sorted(skillmod.extract(text))
+    if ors:  # what the real parser got
+        prof = ors["profile"]
+        name = prof["name"] or None
+        contact["email"], contact["phone"] = prof["email"] or None, prof["phone"] or None
+        exp = [{"title": w["title"] or None, "company": w["company"] or None, "date": w["date"]} for w in ors["work"]]
+        edu = [{"line": ", ".join(x for x in (e["degree"], e["school"]) if x)[:110] or "?", "date": e["date"],
+                "gpa": e["gpa"]} for e in ors["education"]]
     points = _bullets(secs.get("experience", []) + secs.get("projects", []))
-    parsed = {"name": name, "contact": contact, "sections": [k for k in secs if k != "top" and secs[k]],
+    parsed = {"name": name, "contact": contact,
+              "sections": ors["sections"] if ors else [k for k in secs if k != "top" and secs[k]],
+              "parser": "OpenResume" if ors else None,
               "experience": exp, "education": edu, "skills": found_skills, "bullets": len(points),
               "links": [link["label"] for link in links if contact[link["name"]]]}
 
@@ -184,19 +235,22 @@ def analyse(doc: dict) -> dict:
         n(_f("fail", "parse", f"{doc['n_pages']} pages. Recruiters give a fresher resume seconds.", "Cut it to one page."))
     elif doc["n_pages"] == 2 and words < 700:
         n(_f("warn", "parse", "Two pages with little text.", "Aim for one page at this experience level."))
-    for key, label in (("experience", "Experience"), ("education", "Education"), ("skills", "Skills")):
-        if not secs.get(key):
-            n(_f("warn" if key == "experience" and secs.get("projects") else "fail", "parse",
-                 f"No '{label}' section found.", f"Add a plain heading named exactly '{label}'."))
-    for h in odd[:3]:
-        n(_f("warn", "parse", f"'{h.title()}' may not be recognised as a section heading.",
-             "Use standard names: Experience, Education, Skills, Projects."))
-    if not contact["email"]:
-        n(_f("fail", "parse", "No email address found.", "Put your email as plain text at the top, not in a header or image."))
-    if not contact["phone"]:
-        n(_f("warn", "parse", "No phone number found.", "Add it as plain text at the top."))
-    if not name:
-        n(_f("warn", "parse", "Could not tell which line is your name.", "Put just your name on the first line."))
+    if ors:
+        notes += openresume_notes(ors)
+    else:  # no OpenResume result (an old report): Sift's own rough guesses
+        for key, label in (("experience", "Experience"), ("education", "Education"), ("skills", "Skills")):
+            if not secs.get(key):
+                n(_f("warn" if key == "experience" and secs.get("projects") else "fail", "parse",
+                     f"No '{label}' section found.", f"Add a plain heading named exactly '{label}'."))
+        for h in odd[:3]:
+            n(_f("warn", "parse", f"'{h.title()}' may not be recognised as a section heading.",
+                 "Use standard names: Experience, Education, Skills, Projects."))
+        if not contact["email"]:
+            n(_f("fail", "parse", "No email address found.", "Put your email as plain text at the top, not in a header or image."))
+        if not contact["phone"]:
+            n(_f("warn", "parse", "No phone number found.", "Add it as plain text at the top."))
+        if not name:
+            n(_f("warn", "parse", "Could not tell which line is your name.", "Put just your name on the first line."))
     for link in links:
         if not contact[link["name"]]:
             n(_f("warn", "parse", link["missing"], link.get("fix", "")))
@@ -206,13 +260,8 @@ def analyse(doc: dict) -> dict:
     elif forms and forms != ["Mon YYYY"]:
         n(_f("warn", "parse", f"Dates are in '{forms[0]}' form. Month names are read most reliably, and this app's own experience calculation needs them.",
              "Write dates as 'Jun 2023 – Aug 2024'."))
-    if secs.get("experience") and not exp:
+    if not ors and secs.get("experience") and not exp:
         n(_f("warn", "parse", "No job dates could be read, so experience length cannot be computed.", "Put 'Mon YYYY – Mon YYYY' on each role."))
-    for e in exp:
-        if not e["title"] or not e["company"]:
-            n(_f("warn", "parse", f"Role at {e['from']} – {e['to']}: " + ("title" if not e["title"] else "company") + " not clearly separable.",
-                 "Put title and company on one line, e.g. 'Software Engineer Intern, Acme  Jun 2023 – Aug 2024'."))
-            break
 
     # ---- does it read well?
     if len(points) < 4 and words >= 40:
