@@ -47,20 +47,35 @@ async def login(request: Request):
 
 @router.post("/queue")
 async def queue(request: Request):
-    """Next unswiped jobs, best match first, skipping ones the app already holds."""
+    """Next unswiped jobs, best match first, skipping ones the app already holds. Also reports which
+    held jobs are no longer new, so the app can drop them before showing anything. `limit: 0` only
+    does that check."""
     body = await request.json()
-    limit = max(1, min(MAX_BATCH, int(body.get("limit") or 10)))
-    exclude = set(map(str, (body.get("exclude") or [])[:MAX_HELD]))
+    limit = body.get("limit")
+    limit = max(0, min(MAX_BATCH, 10 if limit is None else int(limit)))
+    held = [str(u) for u in (body.get("exclude") or [])[:MAX_HELD]]
     con = store.connect()
     try:
+        stale = _stale(con, held)
+        if not limit:
+            return {"left": store.counts(con)["new"], "jobs": [], "stale": stale}
         prof = matching.Profile(con)
         q = matching.ranked(store.load(con, "new", description=False), prof)
         left = len(q)
-        q = q[~q["job_url"].isin(exclude)].head(limit)
+        q = q[~q["job_url"].isin(set(held))].head(limit)
         full = store.get_jobs(con, q["job_url"].tolist())
-        return {"left": left, "jobs": [_job(full[row["job_url"]], row, prof) for _, row in q.iterrows()]}
+        return {"left": left, "jobs": [_job(full[row["job_url"]], row, prof) for _, row in q.iterrows()], "stale": stale}
     finally:
         con.close()
+
+
+def _stale(con, held: list[str]) -> list[str]:
+    """The held urls that are no longer new: swiped on the web or another device, or filed elsewhere."""
+    if not held:
+        return []
+    marks = ",".join("?" * len(held))
+    fresh = {r[0] for r in con.execute(f"SELECT job_url FROM jobs WHERE status='new' AND job_url IN ({marks})", held)}
+    return [u for u in held if u not in fresh]
 
 
 @router.post("/swipe")
@@ -80,10 +95,6 @@ async def swipe(request: Request, bg: BackgroundTasks):
             store.set_status(con, url, ACTIONS[action], swipe=True)
             if action == "save":
                 bg.add_task(sinks.notify, "saved", store.get_job(con, url))
-        fresh = set()
-        if held:
-            marks = ",".join("?" * len(held))
-            fresh = {r[0] for r in con.execute(f"SELECT job_url FROM jobs WHERE status='new' AND job_url IN ({marks})", held)}
-        return {"ok": True, "left": store.counts(con)["new"], "stale": [u for u in held if u not in fresh]}
+        return {"ok": True, "left": store.counts(con)["new"], "stale": _stale(con, held)}
     finally:
         con.close()

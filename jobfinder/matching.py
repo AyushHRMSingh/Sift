@@ -14,6 +14,7 @@ class Profile:
         self.years = override if override is not None else parsed
         # with full descriptions on, LinkedIn jobs whose description is still being refetched wait off the queue
         self.await_desc = (store.get_kv(con, "scan_config", {}) or {}).get("full_descriptions", True)
+        self.blocked = store.blocked_companies(con)
 
 
 def posted_day(df: pd.DataFrame) -> pd.Series:
@@ -47,7 +48,9 @@ def order(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def ranked(df: pd.DataFrame, profile: Profile, hide_senior_exp: bool = True) -> pd.DataFrame:
-    """The swipe queue: fresh, not waiting on a description, not far too senior, in `order`."""
+    """The swipe queue: fresh, not at a blocked company, not waiting on a description, not far too senior, in `order`."""
+    if len(df) and getattr(profile, "blocked", None):
+        df = df.loc[~store.blocked_mask(df, profile.blocked)]
     if len(df):
         df = df.assign(_day=posted_day(df))
         if settings.STALE_DAYS:

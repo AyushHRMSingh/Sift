@@ -190,6 +190,17 @@ def swipe(bg: BackgroundTasks, url: str = Form(...), action: str = Form(...)):
     return RedirectResponse("/", 303)
 
 
+@app.post("/block")
+def block_company(company: str = Form(...)):
+    """Block the company of the job on screen: its jobs leave the queue (unblock on the Profile page)."""
+    con = store.connect()
+    try:
+        store.set_blocked_companies(con, store.blocked_companies(con) + [company])
+    finally:
+        con.close()
+    return RedirectResponse("/", 303)
+
+
 @app.post("/undo")
 def undo():
     con = store.connect()
@@ -396,6 +407,17 @@ async def save_skills(request: Request):
     finally:
         con.close()
     return RedirectResponse("/profile?msg=Saved", 303)
+
+
+@app.post("/profile/blocked")
+def save_blocked(companies: str = Form("")):
+    """One company per line; their jobs are hidden from the swipe queue and the digest."""
+    con = store.connect()
+    try:
+        n = len(store.set_blocked_companies(con, companies.splitlines()[:500]))
+    finally:
+        con.close()
+    return RedirectResponse(f"/profile?msg={quote(f'Blocking {n} companies' if n else 'No companies blocked')}", 303)
 
 
 # ------------------------------------------------------------------ answer bank and salary calculator

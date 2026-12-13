@@ -28,7 +28,8 @@
     <div class="grow">
       <div class="mut small num">{{ left }} left</div>
       <h2 class="title" style="margin-top:6px">{{ job.title }}</h2>
-      <div>{{ job.company }} <span class="mut">&middot; {{ job.search_city }} &middot; {{ job.site }}</span></div>
+      <div>{{ job.company }} <span class="mut">&middot; {{ job.search_city }} &middot; {{ job.site }}</span>
+        {% if job.company %}<form id="block" method="post" action="/block" style="display:inline"><input type="hidden" name="company" value="{{ job.company }}"><button class="link small" style="min-height:0" title="Hide this company's jobs (undo on Profile)">&middot; Block</button></form>{% endif %}</div>
     </div>
     {% if job.match is not none and has_profile %}
     <div style="text-align:right"><div class="num" style="font:400 2.6rem/1 ui-serif,'New York',Georgia,serif">{{ job.match }}</div><div class="mut small">% match</div></div>
@@ -91,6 +92,7 @@ function fling(form, dir) {
   setTimeout(() => form.submit(), 200);
 }
 document.querySelectorAll('form[data-dir]').forEach(f => f.addEventListener('submit', e => { e.preventDefault(); fling(f, f.dataset.dir); }));
+document.getElementById('block')?.addEventListener('submit', e => { if (!confirm(`Hide all jobs from ${e.target.company.value}?`)) e.preventDefault(); });
 const click = id => { const b = document.getElementById(id); if (b && !b.disabled) b.click(); };
 addEventListener('keydown', e => {
   if (e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey) return;

@@ -288,6 +288,31 @@ def company_note(history: dict[str, dict], company, exclude_self: bool = False) 
     return {"n": e["n"] - (1 if exclude_self else 0), "days": days}
 
 
+def blocked_companies(con: sqlite3.Connection) -> list[str]:
+    """Companies whose jobs never reach the swipe queue, as you typed them."""
+    return get_kv(con, "blocked_companies", []) or []
+
+
+def set_blocked_companies(con: sqlite3.Connection, names) -> list[str]:
+    """Store the blocklist, dropping blanks and names that normalise to one already listed."""
+    seen, out = set(), []
+    for name in names:
+        name, key = str(name or "").strip(), _company(name)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(name)
+    set_kv(con, "blocked_companies", out)
+    return out
+
+
+def blocked_mask(df: pd.DataFrame, names) -> pd.Series:
+    """True for jobs at a blocked company. Names match after normalising ("Acme Pvt Ltd" = "acme")."""
+    keys = {k for k in map(_company, names) if k}
+    if not keys or not len(df):
+        return pd.Series(False, index=df.index)
+    return df["company"].map(_company).isin(keys)
+
+
 def undo_last_swipe(con: sqlite3.Connection) -> str | None:
     row = con.execute("SELECT job_url FROM jobs WHERE swiped_at IS NOT NULL ORDER BY swiped_at DESC, rowid DESC LIMIT 1").fetchone()
     if row:

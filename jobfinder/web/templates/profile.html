@@ -18,4 +18,10 @@
   <div class="checks">{% for s in all_skills %}<label><input type="checkbox" name="skills" value="{{ s }}" {{ 'checked' if s in prof.skills }}>{{ s }}</label>{% endfor %}</div>
   <p><button class="primary">Save</button></p>
 </form>
+<form class="card" method="post" action="/profile/blocked">
+  <h3>Blocked companies</h3>
+  <p class="mut small">One per line. Their jobs never show up to swipe. Suffixes like Pvt Ltd, Inc or Technologies are ignored when matching.</p>
+  <textarea name="companies" rows="5" placeholder="Acme Pvt Ltd">{{ prof.blocked|join('\n') }}</textarea>
+  <p><button class="primary">Save</button></p>
+</form>
 {% endblock %}

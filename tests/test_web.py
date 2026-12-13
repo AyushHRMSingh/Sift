@@ -101,6 +101,25 @@ def test_profile_skills_and_years_save(authed):
     con.close()
 
 
+def test_blocked_companies_leave_the_queue_and_can_be_unblocked(authed):
+    con = store.connect()
+    store.upsert(con, make_jobs({"company": "Acme Technologies Pvt Ltd"}, {"title": "Backend Developer", "company": "Beta"}))
+    con.close()
+    assert "Acme Technologies" in authed.get("/").text
+    authed.post("/block", data={"company": "Acme Technologies Pvt Ltd"})
+    page = authed.get("/").text
+    assert "Acme" not in page and "Beta" in page
+    assert authed.post("/api/queue", json={}).json()["left"] == 1
+    # the Profile list matches after normalising, ignores blanks and repeats, and empties to unblock
+    authed.post("/profile/blocked", data={"companies": "beta\n\n  BETA inc \nacme"})
+    con = store.connect()
+    assert store.blocked_companies(con) == ["beta", "acme"]
+    con.close()
+    assert "Beta" not in authed.get("/").text and "beta\nacme" in authed.get("/profile").text
+    authed.post("/profile/blocked", data={"companies": ""})
+    assert authed.post("/api/queue", json={}).json()["left"] == 2
+
+
 def test_scan_config_is_clamped_and_saved(authed):
     authed.post("/scan/config", data={"enabled": "on", "interval_hours": "0", "cities": ["Pune", "Atlantis"], "sites": ["indeed"],
                                       "queries": ["SDE 1"], "extra": "go dev\n", "results": "9999", "days": "-4"})
@@ -160,6 +179,11 @@ def test_api_queue_swipe_and_stale_check(client):
     r = client.post("/api/swipe", json={"url": urls[0], "action": "undo", "held": urls}).json()
     assert r["stale"] == [urls[1]] and r["left"] == 1
     assert client.post("/api/swipe", json={"url": urls[0], "action": "bogus"}).status_code == 400
+    # app start-up check: limit 0 only reports which held jobs went stale, no new jobs
+    r = client.post("/api/queue", json={"limit": 0, "exclude": urls}).json()
+    assert r == {"left": 1, "jobs": [], "stale": [urls[1]]}
+    r = client.post("/api/queue", json={"limit": 5, "exclude": urls[:1]}).json()
+    assert r["stale"] == [] and r["jobs"] == []
 
 
 def test_startup_drops_scan_cut_off_by_restart(con):
