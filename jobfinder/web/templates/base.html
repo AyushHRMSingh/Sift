@@ -84,6 +84,51 @@ th { color:var(--mut); font-size:.75rem; text-transform:uppercase; letter-spacin
   <form method="post" action="/logout"><button>Log out</button></form>
 </nav>
 {% endif %}
+<script nonce="{{ request.state.nonce }}">
+// Swipe outbox: a swipe is recorded here first and sent in order in the background, so swiping never waits on the
+// network. Kept in localStorage: a swipe made offline or just before leaving is sent on the next page load.
+window.outbox = (() => {
+  const KEY = 'sift.outbox', subs = [];
+  let items = [], busy = false, wait = 1000, timer = null;
+  try { items = JSON.parse(localStorage[KEY] || '[]'); } catch (e) {}
+  const save = () => { try { localStorage[KEY] = JSON.stringify(items); } catch (e) {} };
+  const emit = ev => subs.forEach(f => f(ev));
+  const ob = {
+    held: () => [],                                   // the swipe page sets this: urls it holds, for the stale check
+    on: f => subs.push(f),
+    size: () => items.length,
+    has: url => items.some(i => i.url === url),
+    urls: () => items.map(i => i.url),
+    net: () => items.reduce((n, i) => n + (i.action === 'undo' ? -1 : 1), 0),  // jobs these take out of the queue
+    push(url, action) { items.push({url, action}); save(); ob.flush(); },
+    cancel(url) {  // take back the last swipe if it hasn't left yet; false if it is sent or on its way
+      const i = items.length - 1;
+      if (i < 0 || items[i].url !== url || (busy && i === 0)) return false;
+      items.pop(); save(); return true;
+    },
+    async flush() {
+      if (busy || !items.length) return;
+      busy = true; clearTimeout(timer);
+      const it = items[0];
+      try {
+        const r = await fetch('/api/swipe', {method: 'POST', keepalive: true, headers: {'content-type': 'application/json'},
+          body: JSON.stringify({url: it.url, action: it.action, held: ob.held().slice(0, 300)})});
+        if (r.status === 401) { busy = false; emit({error: 'login'}); return; }   // retried on the next swipe or visit
+        if (r.status === 429 || r.status >= 500) throw new Error(r.status);
+        items.shift(); save(); wait = 1000; busy = false;                         // other 4xx: a bad item, dropped
+        emit({sent: it, data: r.ok ? await r.json() : null});
+        ob.flush();
+      } catch (e) {
+        busy = false; emit({error: 'offline'});
+        timer = setTimeout(ob.flush, wait); wait = Math.min(wait * 2, 30000);
+      }
+    },
+  };
+  addEventListener('online', () => ob.flush());
+  ob.flush();
+  return ob;
+})();
+</script>
 <main>{% block body %}{% endblock %}</main>
 <script nonce="{{ request.state.nonce }}">
 // Copy buttons: data-copy="text", or data-copy-from="id of an input". Works on plain http too (LAN installs).

@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -20,6 +21,11 @@ def client():
 def authed(client):
     assert client.post("/login", data=LOGIN, follow_redirects=False).status_code == 303
     return client
+
+
+def cards(page: str) -> list[dict]:
+    """The swipe cards sent with the page (the script draws them)."""
+    return json.loads(re.search(r'<script type="application/json" id="data"[^>]*>(.*?)</script>', page, re.S).group(1))["jobs"]
 
 
 def seed():
@@ -55,7 +61,7 @@ def test_every_page_renders_empty_and_seeded(authed):
 
 def test_swipe_save_shows_in_saved_and_undo_restores(authed):
     seed()
-    url = re.search(r'name="url" value="([^"]+)"', authed.get("/").text).group(1)
+    url = cards(authed.get("/").text)[0]["url"]
     assert authed.post("/swipe", data={"url": url, "action": "save"}, follow_redirects=False).status_code == 303
     assert url.rsplit("/", 1)[-1] in authed.get("/saved").text
     authed.post("/undo")
@@ -85,8 +91,8 @@ def test_descriptions_are_escaped_and_unsafe_links_neutralised(authed):
     store.upsert(con, make_jobs({"description": "<script>alert(1)</script> Python " * 5, "job_url": "javascript:alert(1)"}))
     con.close()
     page = authed.get("/").text
-    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
-    assert 'href="javascript:' not in page
+    assert "<script>alert(1)</script>" not in page and "\\u003cscript\\u003e" in page  # escaped in the card data
+    assert 'href="javascript:' not in page and cards(page)[0]["open_url"] == "#"
 
 
 def test_resume_upload_validation(authed):
@@ -237,3 +243,18 @@ def test_answer_bank_saves_and_shows_copy_chips_on_saved_jobs(authed):
     saved = authed.get("/saved").text
     assert 'data-copy="6.5 LPA"' in saved and 'data-copy="30 days"' in saved and "evil" not in saved
     assert "ask for about" in authed.get("/answers?monthly=50000").text
+
+
+def test_description_headings_get_their_own_lines():
+    from jobfinder.web.filters import plain
+    text = ("Company Description Novosalus Technologies is a technology solutions provider in Pune.\n"
+            "Role Description This is a full-time, on-site Web Developer role based in Pune. Requirements: 2 years\n"
+            "**Qualifications**  \n\n* Candidates should possess skills in Front-End Development.\n"
+            "Benefits To Help You Thrive\nGood to Have Skills/Project Experience/Certifications:\n"
+            "Experience with React. Skills are a plus.")
+    assert plain(text) == (
+        "Company Description\nNovosalus Technologies is a technology solutions provider in Pune.\n\n"
+        "Role Description\nThis is a full-time, on-site Web Developer role based in Pune.\n\nRequirements:\n2 years\n\n"
+        "Qualifications\n- Candidates should possess skills in Front-End Development.\n"
+        "Benefits To Help You Thrive\nGood to Have Skills/Project Experience/Certifications:\n"  # longer headings stay whole
+        "Experience with React. Skills are a plus.")

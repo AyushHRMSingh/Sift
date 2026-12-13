@@ -27,6 +27,7 @@ logging.basicConfig(level=logging.INFO)
 
 templates.env.filters["safe_url"] = filters.safe_url
 templates.env.filters["plain"] = filters.plain
+templates.env.policies["json.dumps_kwargs"] = {"sort_keys": True, "ensure_ascii": False}  # tojson still escapes <>&'
 templates.env.filters["money"] = filters.money
 templates.env.filters["pay"] = filters.pay
 templates.env.filters["inr"] = paycalc.inr
@@ -155,20 +156,16 @@ def logout(request: Request):
 
 
 # ------------------------------------------------------------------ swipe
+SWIPE_BATCH = 15
+
+
 @app.get("/", response_class=HTMLResponse)
 def swipe_page(request: Request):
     con = store.connect()
     try:
-        prof = matching.Profile(con)
-        queue = matching.ranked(store.load(con, "new", description=False), prof)
-        job = store.get_job(con, queue.iloc[0]["job_url"]) if len(queue) else None
-        if job:
-            row = queue.iloc[0]
-            job["match"] = None if pd.isna(row["match_%"]) else int(row["match_%"])
-            job["missing"] = row["missing"]
-            job["have"] = [s for s in job["skills"] if s in prof.skills]
-            job["company_note"] = store.company_note(store.applied_companies(con), job["company"])
-        return render(request, "swipe.html", job=job, left=len(queue), has_profile=bool(prof.skills),
+        # the first cards come with the page; the page fetches more from /api/queue and sends swipes in the background
+        left, jobs = api.batch(con, SWIPE_BATCH, [])
+        return render(request, "swipe.html", jobs=jobs, left=left, has_profile=bool(store.load_profile(con)[1]),
                       configured=scheduler.configured(con),
                       can_undo=bool(con.execute("SELECT 1 FROM jobs WHERE swiped_at IS NOT NULL LIMIT 1").fetchone()))
     finally:

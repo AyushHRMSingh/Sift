@@ -129,5 +129,7 @@ def test_swipe_card_shows_crowd_and_company_warning(authed):
                                  "apply_mode": "easy"}))
     store.set_status(con, "https://example.com/job/0", "applied")
     con.close()
-    page = authed.get("/").text
-    assert "56 applicants" in page and "Easy Apply" in page and "You applied to Acme Pvt Ltd 0d ago" in page
+    from tests.test_web import cards
+    job = cards(authed.get("/").text)[0]
+    assert job["applicants_text"] == "56 applicants" and job["apply_note"] == "Easy Apply"
+    assert job["company_note"] == {"n": 1, "days": 0}

@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from .. import matching, sinks, store
 from . import auth, security
-from .filters import pay, plain
+from .filters import applicants, pay, plain, safe_url
 
 router = APIRouter(prefix="/api")
 ACTIONS = {"save": "saved", "research": "research", "pass": "rejected"}
@@ -19,7 +19,16 @@ def _val(v):
     return None if v is None or (not isinstance(v, str) and pd.isna(v)) else v
 
 
-def _job(j: dict, row, prof) -> dict:
+def _apply_note(j: dict) -> str | None:
+    mode = j.get("apply_mode")
+    if mode == "easy":
+        return "Easy Apply"
+    if mode == "offsite" or _val(j.get("apply_url")):
+        return "Applies on company site"
+    return "Apply on Wellfound" if mode == "wellfound" else None
+
+
+def _job(j: dict, row, prof, history: dict | None = None) -> dict:
     return {
         "url": j["job_url"], "title": j["title"], "company": j["company"], "city": j["search_city"],
         "site": j["site"], "posted": str(j["date_posted"])[:10] if _val(j["date_posted"]) else None,
@@ -29,7 +38,20 @@ def _job(j: dict, row, prof) -> dict:
         "skills": j["skills"], "have": [s for s in j["skills"] if s in prof.skills],
         "missing": list(row["missing"]), "match": _val(row["match_%"]) if pd.notna(row["match_%"]) else None,
         "description": plain(j["description"] or ""),
+        "open_url": safe_url(j["job_url"]), "applicants_text": applicants(j.get("applicants")) or None,
+        "apply_note": _apply_note(j), "reposted": _val(j.get("reposted")) == 1,
+        "company_note": store.company_note(history, j["company"]) if history is not None else None,
     }
+
+
+def batch(con, limit: int, held: list[str]) -> tuple[int, list[dict]]:
+    """The swipe queue's length and its next `limit` jobs as cards, skipping the urls in `held`."""
+    prof = matching.Profile(con)
+    q = matching.ranked(store.load(con, "new", description=False), prof)
+    left = len(q)
+    q = q[~q["job_url"].isin(set(held))].head(limit)
+    full, history = store.get_jobs(con, q["job_url"].tolist()), store.applied_companies(con)
+    return left, [_job(full[row["job_url"]], row, prof, history) for _, row in q.iterrows()]
 
 
 @router.post("/login")
@@ -59,12 +81,8 @@ async def queue(request: Request):
         stale = _stale(con, held)
         if not limit:
             return {"left": store.counts(con)["new"], "jobs": [], "stale": stale}
-        prof = matching.Profile(con)
-        q = matching.ranked(store.load(con, "new", description=False), prof)
-        left = len(q)
-        q = q[~q["job_url"].isin(set(held))].head(limit)
-        full = store.get_jobs(con, q["job_url"].tolist())
-        return {"left": left, "jobs": [_job(full[row["job_url"]], row, prof) for _, row in q.iterrows()], "stale": stale}
+        left, jobs = batch(con, limit, held)
+        return {"left": left, "jobs": jobs, "stale": stale}
     finally:
         con.close()
 

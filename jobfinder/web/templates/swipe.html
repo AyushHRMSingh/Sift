@@ -3,6 +3,7 @@
 {% block body %}
 <style>
 @media (max-width: 520px) { .lbl { display: none } }
+form.inline { display:inline }
 #edge { position:fixed; inset:0; z-index:4; pointer-events:none; opacity:0 }
 #stamp { transition:opacity .12s, transform .14s var(--ease), background-color .14s; position:fixed; top:140px; z-index:5; display:none; align-items:center; gap:6px; padding:6px 12px; border:2px solid; border-radius:6px; background:var(--bg);
   font:600 .85rem/1 ui-sans-serif,system-ui,sans-serif; letter-spacing:.14em; text-transform:uppercase; pointer-events:none }
@@ -11,58 +12,45 @@
 #stamp.pass { right:20px; transform:rotate(6deg); color:var(--fg); border-color:var(--fg) } #stamp.pass.full { background:var(--fg) }
 #stamp.research { left:50%; margin-left:-60px; color:var(--fg); border-color:var(--fg) } #stamp.research.full { background:var(--fg) }
 </style>
-{% if not job and not configured %}
+{% if not jobs and not configured %}
   <div style="padding:14vh 0 0"><h2 class="title">Set up your scan</h2>
   <p class="mut">Nothing is scanned until you pick your search terms, cities and sites.</p>
   <div class="row"><a class="btn primary" href="/scan#settings">Choose what to scan</a></div></div>
-{% elif not job %}
-  <div style="padding:14vh 0 0"><h2 class="title">All caught up</h2>
-  <p class="mut">New jobs arrive with the hourly scan.</p>
-  <div class="row"><a class="btn" href="/saved">Saved jobs</a>
-  {% if can_undo %}<form method="post" action="/undo"><button>{{ icon("undo") }} Undo last</button></form>{% endif %}</div></div>
 {% else %}
+{# Cards are drawn by the script below from the jobs sent with the page, then from /api/queue; swipes go through the
+   outbox (base.html) in the background, so the next card shows at once. #}
+<script type="application/json" id="data" nonce="{{ request.state.nonce }}">{{ {"jobs": jobs, "left": left, "has_profile": has_profile, "can_undo": can_undo}|tojson }}</script>
+<form id="undo-form" method="post" action="/undo" hidden></form>
+<div id="done" style="padding:14vh 0 0;display:none"><h2 class="title" id="done-title">All caught up</h2>
+  <p class="mut" id="done-text">New jobs arrive with the hourly scan.</p>
+  <div class="row"><a class="btn" href="/saved">Saved jobs</a><button type="button" id="undo2">{{ icon("undo") }} Undo last</button></div>
+  <p class="mut small" id="sync2"></p></div>
 <div id="edge" aria-hidden="true"></div>
 <div id="stamp" aria-hidden="true"></div>
-<article id="card" class="card" style="border:0;padding-top:12px;touch-action:pan-y">
+<article id="card" class="card" style="border:0;padding-top:12px;touch-action:pan-y;display:none">
   <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
     <div class="grow">
-      <div class="mut small num">{{ left }} left</div>
-      <h2 class="title" style="margin-top:6px">{{ job.title }}</h2>
-      <div>{{ job.company }} <span class="mut">&middot; {{ job.search_city }} &middot; {{ job.site }}</span>
-        {% if job.company %}<form method="post" action="/block" style="display:inline" data-confirm="Hide all jobs from {{ job.company }}? Nothing is deleted; unblock on Profile."><input type="hidden" name="company" value="{{ job.company }}"><button class="link small" style="min-height:0" title="Hide this company's jobs (undo on Profile)">&middot; Block</button></form>{% endif %}</div>
+      <div class="mut small num"><span id="left"></span> left <span id="sync"></span></div>
+      <h2 class="title" id="title" style="margin-top:6px"></h2>
+      <div><span id="company"></span> <span class="mut" id="where"></span>
+        <form id="block" method="post" action="/block" class="inline"><input type="hidden" name="company"><button class="link small" style="min-height:0" title="Hide this company's jobs (undo on Profile)">&middot; Block</button></form></div>
     </div>
-    {% if job.match is not none and has_profile %}
-    <div style="text-align:right"><div class="num" style="font:400 2.6rem/1 ui-serif,'New York',Georgia,serif">{{ job.match }}</div><div class="mut small">% match</div></div>
-    {% endif %}
+    <div id="match" style="text-align:right"><div class="num" id="match-n" style="font:400 2.6rem/1 ui-serif,'New York',Georgia,serif"></div><div class="mut small">% match</div></div>
   </div>
-  <p class="mut small num" style="margin:14px 0">
-    {% if job.exp_min is not none %}{{ '%g'|format(job.exp_min) }}-{{ '%g'|format(job.exp_max) }} yrs experience{% endif %}
-    {% if job.date_posted %}&nbsp;&nbsp;Posted {{ job.date_posted[:10] }}{% endif %}
-    {% set pay = job|pay %}{% if pay %}&nbsp;&nbsp;<span class="pay">{{ pay }}</span>{% endif %}
-    {% set crowd = job.applicants|applicants %}{% if crowd %}&nbsp;&nbsp;{{ crowd }}{% endif %}
-    {% if job.apply_mode == 'easy' %}&nbsp;&nbsp;Easy Apply{% elif job.apply_mode == 'offsite' or job.apply_url %}&nbsp;&nbsp;Applies on company site{% elif job.apply_mode == 'wellfound' %}&nbsp;&nbsp;Apply on Wellfound{% endif %}
-    {% if job.reposted == 1 %}&nbsp;&nbsp;Reposted{% endif %}
-  </p>
-  {% if job.company_note %}<p class="small" style="margin:-6px 0 14px;color:var(--acc)">You applied to {{ job.company }} {{ job.company_note.days }}d ago{% if job.company_note.n > 1 %} ({{ job.company_note.n }} roles){% endif %}. Save only if this one fits better.</p>{% endif %}
-  <div>
-    {% for s in job.have %}<span class="tag">{{ s }}</span>{% endfor %}
-    {% for s in job.missing %}<span class="tag miss">{{ s }}</span>{% endfor %}
-    {% if not job.skills %}<span class="mut small">No skills detected</span>{% endif %}
-  </div>
-  <div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)">{{ (job.description or 'No description captured for this posting.')|plain }}</div>
+  <p class="mut small num" id="facts" style="margin:14px 0"></p>
+  <p class="small" id="note" style="margin:-6px 0 14px;color:var(--acc)"></p>
+  <div id="tags"></div>
+  <div id="desc" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)"></div>
 </article>
 
 <div id="bar" style="position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))">
   <div id="pad-hint" class="mut small" style="display:none;max-width:720px;margin:0 auto 8px;text-align:center">Controller: <b>A</b> save · <b>B</b> pass · <b>X</b> research · <b>Y</b> open · <b>LB</b> undo · stick to swipe</div>
   <div class="row" style="max-width:720px;margin:0 auto;flex-wrap:nowrap">
-    <form method="post" action="/swipe" class="grow" data-dir="left"><input type="hidden" name="url" value="{{ job.job_url }}"><input type="hidden" name="action" value="pass">
-      <button id="pass" style="width:100%;justify-content:center">{{ icon("x") }} Pass</button></form>
-    <form method="post" action="/undo"><button id="undo" title="Undo" aria-label="Undo" {{ '' if can_undo else 'disabled' }}>{{ icon("undo") }}</button></form>
-    <a class="btn" id="open" href="{{ job.job_url|safe_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open posting">{{ icon("ext") }}</a>
-    <form method="post" action="/swipe" data-dir="up"><input type="hidden" name="url" value="{{ job.job_url }}"><input type="hidden" name="action" value="research">
-      <button id="research" title="Save for research (up arrow)" aria-label="Save for research">{{ icon("search") }}<span class="lbl">Research</span></button></form>
-    <form method="post" action="/swipe" class="grow" data-dir="right"><input type="hidden" name="url" value="{{ job.job_url }}"><input type="hidden" name="action" value="save">
-      <button id="save" class="save" style="width:100%;justify-content:center">{{ icon("star") }} Save</button></form>
+    <div class="grow"><button type="button" id="pass" style="width:100%;justify-content:center">{{ icon("x") }} Pass</button></div>
+    <button type="button" id="undo" title="Undo" aria-label="Undo">{{ icon("undo") }}</button>
+    <a class="btn" id="open" target="_blank" rel="noopener noreferrer" aria-label="Open posting">{{ icon("ext") }}</a>
+    <button type="button" id="research" title="Save for research (up arrow)" aria-label="Save for research">{{ icon("search") }}<span class="lbl">Research</span></button>
+    <div class="grow"><button type="button" id="save" class="save" style="width:100%;justify-content:center">{{ icon("star") }} Save</button></div>
   </div>
 </div>
 
@@ -83,15 +71,104 @@ function stamp(kind, t) {  // t: 0..1 pull strength; the stamp fills in when let
   edge.style.opacity = k;
 }
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-function fling(form, dir) {
-  if (form.dataset.busy) return; form.dataset.busy = 1;
-  stamp(KIND[dir], 1);
-  if (still) return form.submit();
-  card.style.transition = ease;
-  card.style.transform = dir === 'up' ? 'translateY(-80px)' : `translateX(${dir === 'right' ? 120 : -120}px) rotate(${dir === 'right' ? 4 : -4}deg)`; card.style.opacity = 0;
-  setTimeout(() => form.submit(), 200);
+const $ = id => document.getElementById(id);
+const data = JSON.parse($('data').textContent), DIR = {save: 'right', pass: 'left', research: 'up'};
+let queue = data.jobs.filter(j => !outbox.has(j.url)),   // swipes still in the outbox from an earlier visit stay gone
+    left = data.left - outbox.net(), hist = [], more = true, loading = false, busy = false, shown, trouble = '';
+outbox.held = () => queue.map(j => j.url).filter(u => !outbox.has(u));
+const fmt = n => String(+n), vis = (id, on) => { $(id).style.display = on ? '' : 'none'; };
+
+function render(j) {
+  shown = j.url;
+  $('title').textContent = j.title || ''; $('company').textContent = j.company || '';
+  $('where').textContent = `· ${j.city || ''} · ${j.site || ''}`;
+  vis('block', j.company); $('block').company.value = j.company || '';
+  $('block').dataset.confirm = `Hide all jobs from ${j.company}? Nothing is deleted; unblock on Profile.`;
+  vis('match', data.has_profile && j.match != null); $('match-n').textContent = j.match != null ? Math.round(j.match) : '';
+  $('facts').textContent = [j.exp_min != null && `${fmt(j.exp_min)}-${fmt(j.exp_max)} yrs experience`, j.posted && `Posted ${j.posted}`,
+    j.pay_text, j.applicants_text, j.apply_note, j.reposted && 'Reposted'].filter(Boolean).join('\u00a0\u00a0');
+  const n = j.company_note;
+  vis('note', n);
+  if (n) $('note').textContent = `You applied to ${j.company} ${n.days}d ago${n.n > 1 ? ` (${n.n} roles)` : ''}. Save only if this one fits better.`;
+  const tag = (s, cls) => Object.assign(document.createElement('span'), {className: cls, textContent: s});
+  $('tags').replaceChildren(...j.have.map(s => tag(s, 'tag')), ...j.missing.map(s => tag(s, 'tag miss')),
+    ...(j.skills.length ? [] : [tag('No skills detected', 'mut small')]));
+  $('desc').textContent = j.description || 'No description captured for this posting.';
+  $('open').href = j.open_url;
 }
-document.querySelectorAll('form[data-dir]').forEach(f => f.addEventListener('submit', e => { e.preventDefault(); fling(f, f.dataset.dir); }));
+
+function show() {  // the card at the head of the queue, or the end-of-queue screen
+  const j = queue[0], empty = !j;
+  card.style.display = $('bar').style.display = empty ? 'none' : '';
+  $('done').style.display = empty ? '' : 'none';
+  if (empty) {
+    shown = null;
+    $('done-title').textContent = loading ? 'Loading more…' : 'All caught up';
+    $('done-text').textContent = loading ? '' : 'New jobs arrive with the hourly scan.';
+  } else if (j.url !== shown) { render(j); scrollTo(0, 0); }
+  $('left').textContent = Math.max(left, queue.length);
+  $('undo').disabled = $('undo2').disabled = !(hist.length || (data.can_undo && !outbox.size()));
+  vis('undo2', !$('undo2').disabled);
+  const waiting = outbox.size();
+  $('sync').textContent = $('sync2').textContent = !waiting || !trouble ? '' :
+    trouble === 'login' ? `· ${waiting} not saved yet, sign in again` : `· ${waiting} waiting to sync`;
+}
+
+function act(action) {
+  if (busy || !queue.length) return;
+  const j = queue.shift();
+  hist.push({j, action}); if (hist.length > 100) hist.shift();
+  outbox.push(j.url, action); left--;
+  refill();
+  busy = true; stamp(KIND[DIR[action]], 1);
+  if (still) return settle();
+  const dir = DIR[action];
+  card.style.transition = ease;
+  card.style.transform = dir === 'up' ? 'translateY(-80px)' : `translateX(${dir === 'right' ? 120 : -120}px) rotate(${dir === 'right' ? 4 : -4}deg)`;
+  card.style.opacity = 0;
+  setTimeout(settle, 170);
+}
+function settle() { busy = false; stamp(null); card.style.transition = 'none'; card.style.transform = ''; card.style.opacity = 1; show(); }
+
+function undo() {
+  if (busy) return;
+  const h = hist.pop();
+  if (!h) { if (data.can_undo && !outbox.size()) $('undo-form').submit(); return; }  // a swipe from before this page: the server undoes its last
+  if (!outbox.cancel(h.j.url)) outbox.push(h.j.url, 'undo');
+  queue.unshift(h.j); left++; show();
+}
+
+function dropStale(urls) {  // jobs filed elsewhere (another device, the lists) since they were fetched
+  const gone = new Set((urls || []).filter(u => !outbox.has(u)));
+  if (!gone.size) return;
+  queue = queue.filter(j => !gone.has(j.url));
+  if (!busy) show();
+}
+
+async function refill() {
+  if (loading || !more || queue.length > 5) return;
+  loading = true;
+  try {
+    const r = await fetch('/api/queue', {method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({limit: 15, exclude: [...queue.map(j => j.url), ...outbox.urls()].slice(0, 300)})});
+    if (r.status === 401) { trouble = 'login'; return; }
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json(), have = new Set(queue.map(j => j.url));
+    const fresh = d.jobs.filter(j => !have.has(j.url) && !outbox.has(j.url));
+    queue.push(...fresh); more = d.jobs.length >= 15; left = d.left - outbox.net();
+    loading = false; dropStale(d.stale);
+  } catch (e) { setTimeout(refill, 5000); }
+  finally { loading = false; if (!busy) show(); }
+}
+
+outbox.on(ev => {
+  if (ev.error) trouble = ev.error;
+  else { trouble = ''; if (ev.data) dropStale(ev.data.stale); }
+  if (!busy) show();
+});
+['pass', 'research', 'save'].forEach(id => $(id).addEventListener('click', () => act(id)));
+$('undo').addEventListener('click', undo); $('undo2').addEventListener('click', undo);
+show(); refill();
 const click = id => { const b = document.getElementById(id); if (b && !b.disabled) b.click(); };
 addEventListener('keydown', e => {
   if (e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey) return;
