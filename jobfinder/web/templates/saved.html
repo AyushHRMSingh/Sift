@@ -66,6 +66,9 @@
     {% for s, label in MOVES[status] %}
       <form method="post" action="/job/status"><input type="hidden" name="url" value="{{ j.job_url }}"><input type="hidden" name="status" value="{{ s }}"><button class="link small {{ 'danger' if s in ('rejected','closed') }}">{{ label }}</button></form>
     {% endfor %}
+    {% if status in ('saved','research','rejected') and j.company %}
+      <form method="post" action="/block" data-confirm="Hide all jobs from {{ j.company }}? Nothing is deleted; unblock on Profile."><input type="hidden" name="company" value="{{ j.company }}"><button class="link small danger" title="Hide every job from this company (undo on Profile)">Block company</button></form>
+    {% endif %}
   </div>
 </div>
 {% endfor %}

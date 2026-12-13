@@ -191,14 +191,15 @@ def swipe(bg: BackgroundTasks, url: str = Form(...), action: str = Form(...)):
 
 
 @app.post("/block")
-def block_company(company: str = Form(...)):
-    """Block the company of the job on screen: its jobs leave the queue (unblock on the Profile page)."""
+def block_company(request: Request, company: str = Form(...)):
+    """Block a job's company: its jobs leave the swipe queue and the to-apply, research and passed lists.
+    Nothing is deleted; unblock on the Profile page and they come back."""
     con = store.connect()
     try:
         store.set_blocked_companies(con, store.blocked_companies(con) + [company])
     finally:
         con.close()
-    return RedirectResponse("/", 303)
+    return back(request, "/")
 
 
 @app.post("/undo")
@@ -219,7 +220,10 @@ def _list(status: str) -> pd.DataFrame:
     con = store.connect()
     try:
         prof = matching.Profile(con)
-        df = skills.add_match(store.load(con, status, description=False), prof.skills, prof.years)
+        df = store.load(con, status, description=False)
+        if status not in store.PIPELINE and prof.blocked and len(df):  # applications you sent stay visible
+            df = df.loc[~store.blocked_mask(df, prof.blocked)]
+        df = skills.add_match(df, prof.skills, prof.years)
     finally:
         con.close()
     if status in store.PIPELINE:  # where you stand with each application: latest news first

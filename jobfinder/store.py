@@ -322,8 +322,15 @@ def undo_last_swipe(con: sqlite3.Connection) -> str | None:
 
 
 def counts(con: sqlite3.Connection) -> dict:
+    """Jobs per status. Blocked companies' jobs don't count, except ones you already applied to (PIPELINE)."""
     out = {s: 0 for s in STATUSES}
-    out.update(dict(con.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")))
+    keys = {k for k in map(_company, blocked_companies(con)) if k}
+    if not keys:
+        out.update(dict(con.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")))
+        return out
+    for status, company, n in con.execute("SELECT status, company, COUNT(*) FROM jobs GROUP BY status, company"):
+        if status in PIPELINE or _company(company) not in keys:
+            out[status] = out.get(status, 0) + n
     return out
 
 

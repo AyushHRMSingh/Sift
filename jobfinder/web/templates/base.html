@@ -96,6 +96,8 @@ document.addEventListener('click', async e => {
   catch (err) { const t = Object.assign(document.createElement('textarea'), {value: text}); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
   const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1200);
 });
+// Forms with data-confirm="question" ask before submitting.
+document.addEventListener('submit', e => { const q = e.target.dataset?.confirm; if (q && !confirm(q)) e.stopImmediatePropagation(), e.preventDefault(); }, true);
 document.getElementById('theme')?.addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next; try { localStorage.theme = next; } catch (e) {}

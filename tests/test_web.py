@@ -120,6 +120,34 @@ def test_blocked_companies_leave_the_queue_and_can_be_unblocked(authed):
     assert authed.post("/api/queue", json={}).json()["left"] == 2
 
 
+def test_blocking_from_a_list_card_hides_jobs_but_keeps_them_and_spares_applications(authed):
+    con = store.connect()
+    store.upsert(con, make_jobs({"company": "Acme"}, {"title": "Backend Developer", "company": "Acme Inc"},
+                                {"title": "Data Engineer", "company": "Acme"}, {"title": "Frontend Developer", "company": "Beta"}))
+    urls = [f"https://example.com/job/{i}" for i in range(4)]
+    store.set_status(con, urls[0], "saved")
+    store.set_status(con, urls[1], "research")
+    store.set_status(con, urls[2], "applied")
+    store.set_status(con, urls[3], "saved")
+    con.close()
+    page = authed.get("/saved?status=saved").text
+    assert "Block company" in page and "Block company" not in authed.get("/saved?status=applied").text
+    r = authed.post("/block", data={"company": "Acme"}, headers={"referer": "https://testserver/saved?status=saved"},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/saved?status=saved"
+    page = authed.get("/saved?status=saved").text
+    assert "Python Developer" not in page and "Frontend Developer" in page
+    assert "Backend Developer" not in authed.get("/saved?status=research").text
+    assert "Data Engineer" in authed.get("/saved?status=applied").text  # applications already sent stay
+    con = store.connect()
+    c = store.counts(con)
+    assert (c["saved"], c["research"], c["applied"]) == (1, 0, 1)
+    assert store.get_job(con, urls[0])["status"] == "saved"  # nothing deleted or moved
+    con.close()
+    authed.post("/profile/blocked", data={"companies": ""})
+    assert "Python Developer" in authed.get("/saved?status=saved").text
+
+
 def test_scan_config_is_clamped_and_saved(authed):
     authed.post("/scan/config", data={"enabled": "on", "interval_hours": "0", "cities": ["Pune", "Atlantis"], "sites": ["indeed"],
                                       "queries": ["SDE 1"], "extra": "go dev\n", "results": "9999", "days": "-4"})
