@@ -8,7 +8,6 @@ from pathlib import Path
 
 from . import settings
 from .experience import job_years
-from .skills import extract
 
 DB_PATH = settings.DATA_DIR / "jobs.db"
 COLS = ["job_url", "title", "company", "location", "site", "date_posted", "job_type", "job_level",
@@ -41,7 +40,8 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 MIGRATIONS = {"jobs": {"skills": "TEXT", "exp_min": "REAL", "exp_max": "REAL", "swiped_at": "TEXT", "notified": "TEXT", "dupkey": "TEXT",
                        "interval": "TEXT", "desc_tries": "INTEGER", "apply_url": "TEXT", "apply_mode": "TEXT",
                        "applicants": "INTEGER", "reposted": "INTEGER", "applied_at": "TEXT", "stage_at": "TEXT",
-                       "followed_up_at": "TEXT"},
+                       "followed_up_at": "TEXT", "skill_weights": "TEXT", "est_min": "REAL", "est_max": "REAL",
+                       "resume_sim": "REAL"},
               "scans": {"errors": "TEXT"}}
 
 
@@ -77,15 +77,32 @@ def dupkey(company, title, city) -> str:
     return f"{norm(company)}|{norm(title)}|{norm(city)}"
 
 
-def _derived(title, description) -> tuple[str, float | None, float | None]:
+# Bump when what _derived computes changes, so every stored job is recomputed once.
+DERIVED_VERSION = "2"
+DERIVED_COLS = ("skills", "skill_weights", "exp_min", "exp_max", "est_min", "est_max", "resume_sim")
+
+
+def _derived(title, description) -> dict:
+    """What Sift works out from a posting's text: skills (with how much each matters), experience asked for, pay
+    stated in the description. resume_sim is reset so the resume similarity is recomputed (see similarity.py)."""
+    from .salary import from_text
+    from .skills import weigh
     lo, hi = job_years(f"{title or ''} {description or ''}")
-    return json.dumps(sorted(extract(f"{title or ''} \n {description or ''}"))), lo, hi
+    weights = weigh(title, description)
+    est_lo, est_hi = from_text(description)
+    return {"skills": json.dumps(sorted(weights)), "skill_weights": json.dumps(weights, sort_keys=True),
+            "exp_min": lo, "exp_max": hi, "est_min": est_lo, "est_max": est_hi, "resume_sim": None}
+
+
+def _set_derived(con: sqlite3.Connection, url: str, title, description, extra: dict | None = None) -> None:
+    d = {**_derived(title, description), **(extra or {})}
+    con.execute(f"UPDATE jobs SET {', '.join(f'{k}=?' for k in d)} WHERE job_url=?", (*d.values(), url))
 
 
 def backfill(con: sqlite3.Connection) -> int:
     """Compute skills/experience for new rows, and recompute everything when the skill dictionary changed."""
     from . import packs
-    version = packs.active().version
+    version = f"{packs.active().version}:{DERIVED_VERSION}"
     if get_kv(con, "skills_version") != version:
         con.execute("UPDATE jobs SET skills=NULL")
         set_kv(con, "skills_version", version)
@@ -94,7 +111,7 @@ def backfill(con: sqlite3.Connection) -> int:
         con.execute("UPDATE jobs SET dupkey=? WHERE job_url=?", (dupkey(company, title, city), url))
     rows = con.execute("SELECT job_url, title, description FROM jobs WHERE skills IS NULL").fetchall()
     for url, title, desc in rows:
-        con.execute("UPDATE jobs SET skills=?, exp_min=?, exp_max=? WHERE job_url=?", (*_derived(title, desc), url))
+        _set_derived(con, url, title, desc)
     con.commit()
     return len(rows)
 
@@ -146,13 +163,11 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
                 _fill_pay(con, twin[0], rec)
                 _fill_meta(con, twin[0], rec)
                 if len(rec.get("description") or "") > twin[1]:
-                    sk, lo, hi = _derived(rec["title"], rec["description"])
-                    con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=? WHERE job_url=?",
-                                (rec["description"], sk, lo, hi, twin[0]))
+                    _set_derived(con, twin[0], rec["title"], rec["description"], {"description": rec["description"]})
                 continue
-            sk, lo, hi = _derived(rec["title"], rec["description"])
-            con.execute(f"INSERT INTO jobs ({', '.join(COLS)}, first_seen, last_seen, skills, exp_min, exp_max, dupkey) "
-                        f"VALUES ({', '.join('?' * len(COLS))}, ?, ?, ?, ?, ?, ?)", [*rec.values(), ts, ts, sk, lo, hi, key])
+            d = _derived(rec["title"], rec["description"])
+            con.execute(f"INSERT INTO jobs ({', '.join(COLS)}, first_seen, last_seen, dupkey, {', '.join(d)}) "
+                        f"VALUES ({', '.join('?' * (len(COLS) + 3 + len(d)))})", [*rec.values(), ts, ts, key, *d.values()])
             added += 1
             continue
         _fill_pay(con, rec["job_url"], rec)
@@ -160,9 +175,7 @@ def upsert(con: sqlite3.Connection, df: pd.DataFrame) -> int:
         if rec.get("description"):
             had = con.execute("SELECT COALESCE(description,'') FROM jobs WHERE job_url=?", (rec["job_url"],)).fetchone()[0]
             if not had:
-                sk, lo, hi = _derived(rec["title"], rec["description"])
-                con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=? WHERE job_url=?",
-                            (rec["description"], sk, lo, hi, rec["job_url"]))
+                _set_derived(con, rec["job_url"], rec["title"], rec["description"], {"description": rec["description"]})
     con.commit()
     return added
 
@@ -192,9 +205,8 @@ def set_description(con: sqlite3.Connection, url: str, description: str | None) 
     title = con.execute("SELECT title FROM jobs WHERE job_url=?", (url,)).fetchone()
     if not title:
         return False
-    sk, lo, hi = _derived(title[0], description)
-    con.execute("UPDATE jobs SET description=?, skills=?, exp_min=?, exp_max=?, desc_tries=COALESCE(desc_tries,0)+1 "
-                "WHERE job_url=?", (description, sk, lo, hi, url))
+    _set_derived(con, url, title[0], description, {"description": description})
+    con.execute("UPDATE jobs SET desc_tries=COALESCE(desc_tries,0)+1 WHERE job_url=?", (url,))
     con.commit()
     return True
 
@@ -203,8 +215,8 @@ def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.D
     """Jobs as a DataFrame with `skills` as a list and `has_desc` (a real description was captured).
     Skip descriptions unless you need the text: they are most of the database."""
     cols = "*" if description else ", ".join(c for c in COLS if c != "description") + \
-        ", first_seen, last_seen, status, skills, exp_min, exp_max, swiped_at, notified, dupkey, desc_tries, " \
-        "applied_at, stage_at, followed_up_at"
+        ", first_seen, last_seen, status, swiped_at, notified, dupkey, desc_tries, applied_at, stage_at, " \
+        "followed_up_at, " + ", ".join(DERIVED_COLS)
     cols += f", LENGTH(COALESCE(description, '')) > {MIN_DESC} AS has_desc"
     where, args = "", []
     if status:
@@ -214,6 +226,7 @@ def load(con: sqlite3.Connection, status=None, description: bool = True) -> pd.D
     df = pd.read_sql(f"SELECT {cols} FROM jobs {where}", con, params=args)
     df["date_posted"] = pd.to_datetime(df["date_posted"], format="mixed", errors="coerce")
     df["skills"] = df["skills"].map(lambda s: json.loads(s) if s else [])
+    df["skill_weights"] = df["skill_weights"].map(lambda s: json.loads(s) if s else {})
     return df
 
 
@@ -227,6 +240,7 @@ def get_jobs(con: sqlite3.Connection, urls: list[str]) -> dict[str, dict]:
     for row in cur.fetchall():
         job = dict(zip(cols, row))
         job["skills"] = json.loads(job["skills"]) if job.get("skills") else []
+        job["skill_weights"] = json.loads(job["skill_weights"]) if job.get("skill_weights") else {}
         out[job["job_url"]] = job
     return out
 
@@ -305,6 +319,23 @@ def set_blocked_companies(con: sqlite3.Connection, names) -> list[str]:
     return out
 
 
+def blocked_terms(con: sqlite3.Connection) -> list[str]:
+    """Words (usually skills, like "Java" or ".NET") that hide a job when its title names them."""
+    return get_kv(con, "blocked_title_terms", []) or []
+
+
+def set_blocked_terms(con: sqlite3.Connection, terms) -> list[str]:
+    """Store the title blocklist: blanks and repeats (case ignored) dropped, at most 60 characters each."""
+    seen, out = set(), []
+    for term in terms:
+        term = str(term or "").strip()[:60]
+        if term and term.lower() not in seen:
+            seen.add(term.lower())
+            out.append(term)
+    set_kv(con, "blocked_title_terms", out)
+    return out
+
+
 def blocked_mask(df: pd.DataFrame, names) -> pd.Series:
     """True for jobs at a blocked company. Names match after normalising ("Acme Pvt Ltd" = "acme")."""
     keys = {k for k in map(_company, names) if k}
@@ -322,14 +353,18 @@ def undo_last_swipe(con: sqlite3.Connection) -> str | None:
 
 
 def counts(con: sqlite3.Connection) -> dict:
-    """Jobs per status. Blocked companies' jobs don't count, except ones you already applied to (PIPELINE)."""
+    """Jobs per status. Jobs hidden by a blocked company or a blocked title word don't count, except ones you
+    already applied to (PIPELINE)."""
+    from .skills import term_pattern
     out = {s: 0 for s in STATUSES}
     keys = {k for k in map(_company, blocked_companies(con)) if k}
-    if not keys:
+    rx = term_pattern(blocked_terms(con))
+    if not keys and rx is None:
         out.update(dict(con.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")))
         return out
-    for status, company, n in con.execute("SELECT status, company, COUNT(*) FROM jobs GROUP BY status, company"):
-        if status in PIPELINE or _company(company) not in keys:
+    for status, company, title, n in con.execute(
+            "SELECT status, company, title, COUNT(*) FROM jobs GROUP BY status, company, title"):
+        if status in PIPELINE or (_company(company) not in keys and not (rx and rx.search(title or ""))):
             out[status] = out.get(status, 0) + n
     return out
 

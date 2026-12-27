@@ -52,5 +52,9 @@ class DiscordSink(Sink):
             lines.append(f"{text}: {settings.PUBLIC_URL}/saved?status=applied" if settings.PUBLIC_URL else text)
         _post(self.url, {"content": "\n".join(lines), "allowed_mentions": {"parse": []}})
 
+    def push_alert(self, text: str) -> None:
+        link = f"\n{settings.PUBLIC_URL}/scan" if settings.PUBLIC_URL else ""
+        _post(self.url, {"content": f"Sift: {text}{link}", "allowed_mentions": {"parse": []}})
+
     def test(self) -> None:
         _post(self.url, {"content": "Sift test message: alerts are connected.", "allowed_mentions": {"parse": []}})

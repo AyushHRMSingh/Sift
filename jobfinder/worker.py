@@ -74,10 +74,11 @@ def _records(df: pd.DataFrame) -> list[dict]:
 
 
 class RemoteSink:
-    """Where run_scan puts its results when the laptop scans: uploaded to Sift as they come in."""
+    """Where run_scan puts its results when the laptop scans: uploaded to Sift as they come in. Sift answers each
+    progress report with whether you pressed Stop; that sets `stop`, which run_scan watches."""
 
-    def __init__(self, sift: Sift):
-        self.sift = sift
+    def __init__(self, sift: Sift, stop: threading.Event | None = None):
+        self.sift, self.stop = sift, stop or threading.Event()
 
     def start(self) -> None:
         self.scan_id = self.sift.call("POST", "/scan/start")["scan_id"]
@@ -95,13 +96,17 @@ class RemoteSink:
         except Exception:  # older server or a hiccup: fetch them all
             return set()
 
-    def finish(self, added: int, seen: int, errors: list[str]) -> None:
-        self.sift.call("POST", f"/scan/{self.scan_id}/finish", json={"added": added, "seen": seen, "errors": errors})
+    def finish(self, added: int, seen: int, errors: list[str], **extra) -> None:
+        """`extra`: failed (still refused at the end), boards and searches (for board health), stopped."""
+        self.sift.call("POST", f"/scan/{self.scan_id}/finish", json={"added": added, "seen": seen, "errors": errors,
+                                                                     **extra})
 
     def progress(self, message: str, fraction: float) -> None:
-        try:  # cosmetic: never let a failed progress update stop the scan
-            self.sift.call("POST", f"/scan/{self.scan_id}/progress", tries=1,
-                           json={"message": message, "progress": fraction})
+        try:  # never let a failed progress update stop the scan
+            r = self.sift.call("POST", f"/scan/{self.scan_id}/progress", tries=1,
+                               json={"message": message, "progress": fraction})
+            if r.get("stop"):
+                self.stop.set()
         except Exception:
             pass
 
@@ -116,10 +121,12 @@ def do_scan(sift: Sift, cfg: dict) -> dict:
     packs.configure()  # same field/region packs as the server, so the same jobs pass the filters
     sink = RemoteSink(sift)
     log.info("scan: %d searches, %.1f days back", len(cfg["queries"]) * len(cfg["cities"]), cfg["days"])
+    # Stop on the Scan page reaches the laptop through the progress reports, which go out at least once a minute
+    # (also while waiting to retry), and sets sink.stop
     res = run_scan(cfg["queries"], cfg["cities"], cfg["sites"], cfg["results"], cfg["days"], cfg["full"],
                    pause=cfg["pause"], retries=cfg["retries"], retry_wait=cfg["retry_wait"],
                    progress=lambda m, f: sink.progress(m, f) if hasattr(sink, "scan_id") else None,
-                   sink=sink, linkedin_details=cfg["linkedin_full"])
+                   sink=sink, linkedin_details=cfg["linkedin_full"], sleep=sink.stop.wait, stop=sink.stop)
     log.info("scan done: %d new, %d seen, %d errors", res["added"], res["seen"], len(res["errors"]))
     return res
 

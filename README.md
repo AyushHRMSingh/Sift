@@ -11,7 +11,6 @@ No accounts. No cloud. No LLMs.
 
 <br>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/AyushHRMSingh/Sift/ci.yml?branch=main&style=flat-square&label=ci&color=2e7d32)](https://github.com/AyushHRMSingh/Sift/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-1a1917?style=flat-square&logo=python&logoColor=ecebe6)
 ![FastAPI](https://img.shields.io/badge/FastAPI-1a1917?style=flat-square&logo=fastapi&logoColor=ecebe6)
 ![SQLite](https://img.shields.io/badge/SQLite-1a1917?style=flat-square&logo=sqlite&logoColor=ecebe6)
@@ -29,11 +28,11 @@ No accounts. No cloud. No LLMs.
 | | |
 |---|---|
 | 👆 **Swipe** | Go through new postings freshest first, best match first within a day. Save, pass, or save for research. Arrow keys on desktop, swipe on mobile. |
-| 🎯 **Match** | Every posting is scored against your resume skills and experience. Roles that ask for far more than you have are hidden. |
+| 🎯 **Match** | Every posting is scored against your resume: skills (a skill in the title counts double, a nice-to-have one half), how close its text is to your resume, how well the title fits your searches, and what your own saves and passes taught it. Pay below what you earn now ranks lower. Roles that ask for far more experience than you have are hidden, and so are companies and title words you block (say `.NET` or `Java`). |
 | 📄 **Resume check** | Reads your PDF the way a basic applicant tracking system does, shows what it extracted, flags likely problems, and compares your skills with what postings ask for. |
 | 📊 **Analysis** | Demand by skill, what is rising, pay ranges, and which skill to learn next, from the postings you have collected. |
-| ⏱️ **Scheduled scans** | Hourly scans of the cities, search terms and sites you choose. |
-| 🔔 **Discord digest** | Twice a day: jobs waiting to apply and jobs left in your swipe queue. Nothing per job, no spam. |
+| ⏱️ **Scheduled scans** | Hourly scans of the cities, search terms and sites you choose. Searches a board refused are retried after a wait, and a running scan (or its wait) can be stopped. |
+| 🔔 **Discord digest** | Twice a day: jobs waiting to apply and jobs left in your swipe queue. Nothing per job, no spam. Plus one alert when a board quietly stops returning jobs (or its jobs all fail the filter), and one when it recovers. |
 
 <br>
 
@@ -214,7 +213,7 @@ Built for a single user on a public URL.
 - **Browser protections:** strict CSP with per-request nonces, cross-site POSTs refused, `SameSite=Lax`, `HttpOnly` and `Secure` cookie, HSTS, `no-store`, no framing.
 - **Input:** all SQL is parameterized, scraped text is escaped and links are scheme-checked, uploads are capped (5MB, 25 pages) and must start with `%PDF`, webhook URLs must be real Discord hosts, and the app never fetches user-supplied URLs.
 - **Process:** runs as an unprivileged user in a systemd sandbox that can only write `data/`, bound to loopback.
-- **Dependencies:** `requirements.lock` pins exact versions. CI runs the tests and `pip-audit` on every push and every Monday, and Dependabot opens update PRs.
+- **Dependencies:** `requirements.lock` pins exact versions.
 
 </details>
 

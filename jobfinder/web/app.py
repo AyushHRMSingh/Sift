@@ -15,7 +15,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .. import answers, ats, matching, openresume, packs, paycalc, resume_check, settings, sinks, skills, store
+from .. import (answers, ats, health, matching, openresume, packs, paycalc, resume_check, salary, settings,
+               similarity, sinks, skills, store)
 from ..analysis import analyze
 from . import api, auth, filters, scheduler, security, worker_api
 
@@ -54,7 +55,7 @@ async def lifespan(app):
         logging.getLogger("jobfinder").info("merged %d duplicate jobs", removed)
     con.close()
     tasks = [asyncio.create_task(scheduler.loop()), asyncio.create_task(scheduler.reminder_loop()),
-             asyncio.create_task(scheduler.refetch_loop())]
+             asyncio.create_task(scheduler.refetch_loop()), asyncio.create_task(asyncio.to_thread(_score_resume))]
     yield
     for t in tasks:
         t.cancel()
@@ -199,6 +200,17 @@ def block_company(request: Request, company: str = Form(...)):
     return back(request, "/")
 
 
+@app.post("/block-title")
+def block_title(request: Request, term: str = Form(...)):
+    """Hide every job whose title names this word or skill (".NET", "Java"). Unhide on the Profile page."""
+    con = store.connect()
+    try:
+        store.set_blocked_terms(con, store.blocked_terms(con) + [term])
+    finally:
+        con.close()
+    return back(request, "/")
+
+
 @app.post("/undo")
 def undo():
     con = store.connect()
@@ -218,9 +230,11 @@ def _list(status: str) -> pd.DataFrame:
     try:
         prof = matching.Profile(con)
         df = store.load(con, status, description=False)
-        if status not in store.PIPELINE and prof.blocked and len(df):  # applications you sent stay visible
-            df = df.loc[~store.blocked_mask(df, prof.blocked)]
+        if status not in store.PIPELINE:  # applications you sent stay visible whatever you block later
+            df = matching.hide(df, prof)
         df = skills.add_match(df, prof.skills, prof.years)
+        if status not in store.PIPELINE:
+            df = matching.enrich(df, prof)
     finally:
         con.close()
     if status in store.PIPELINE:  # where you stand with each application: latest news first
@@ -347,9 +361,22 @@ async def _ingest_resume(file: UploadFile) -> tuple[list[str] | None, str]:
     return found, ""
 
 
+def _score_resume() -> None:
+    """Resume similarity for every job (all of them after a new resume, else only new ones)."""
+    con = store.connect()
+    try:
+        similarity.refresh(con)
+    except Exception:
+        logging.getLogger("jobfinder").exception("resume similarity failed")
+    finally:
+        con.close()
+
+
 @app.post("/profile/resume")
-async def upload_resume(file: UploadFile = File(...)):
+async def upload_resume(bg: BackgroundTasks, file: UploadFile = File(...)):
     found, err = await _ingest_resume(file)
+    if not err:
+        bg.add_task(_score_resume)
     return RedirectResponse(f"/profile?msg={quote(err or f'Parsed {len(found)} skills')}", 303)
 
 
@@ -391,8 +418,10 @@ def resume_page(request: Request, msg: str = ""):
 
 
 @app.post("/resume/upload")
-async def resume_upload(file: UploadFile = File(...)):
+async def resume_upload(bg: BackgroundTasks, file: UploadFile = File(...)):
     found, err = await _ingest_resume(file)
+    if not err:
+        bg.add_task(_score_resume)
     return RedirectResponse(f"/resume?msg={quote(err)}" if err else "/resume", 303)
 
 
@@ -421,14 +450,21 @@ def save_blocked(companies: str = Form("")):
     return RedirectResponse(f"/profile?msg={quote(f'Blocking {n} companies' if n else 'No companies blocked')}", 303)
 
 
+@app.post("/profile/blocked-titles")
+def save_blocked_titles(terms: str = Form("")):
+    """One word or skill per line; jobs whose title names one are hidden like a blocked company's."""
+    con = store.connect()
+    try:
+        n = len(store.set_blocked_terms(con, terms.splitlines()[:200]))
+    finally:
+        con.close()
+    return RedirectResponse(f"/profile?msg={quote(f'Hiding titles with {n} words' if n else 'No title words hidden')}", 303)
+
+
 # ------------------------------------------------------------------ answer bank and salary calculator
 def _rupees(text) -> float | None:
     """'6.5 LPA', '6.5', '₹6,50,000' or '650000' -> rupees a year (small numbers are taken as lakhs)."""
-    m = re.search(r"\d[\d,]*(?:\.\d+)?", str(text or ""))
-    if not m:
-        return None
-    v = float(m.group(0).replace(",", ""))
-    return v * paycalc.LAKH if v < 1000 else v
+    return salary.parse_amount(text)
 
 
 @app.get("/answers", response_class=HTMLResponse)
@@ -477,6 +513,7 @@ def scan_page(request: Request, msg: str = ""):
     try:
         cfg = scheduler.get_config(con)
         return render(request, "scan.html", cfg=cfg, scans=store.recent_scans(con), state=scheduler.state, msg=msg,
+                      alerts=health.alerts(con),
                       configured=scheduler.configured(con),
                       discord=bool(settings.DISCORD_WEBHOOK_URL), reminder_times=settings.REMINDER_TIMES,
                       reminder_tz=scheduler.reminder_tz(), worker_enabled=bool(settings.WORKER_TOKEN),
@@ -514,8 +551,29 @@ async def scan_run():
         con.close()
     if laptop:
         return RedirectResponse("/scan?msg=Asked%20the%20laptop%20to%20scan.%20It%20starts%20within%20a%20minute%20if%20it%20is%20on.", 303)
-    if not scheduler.state["running"]:
-        asyncio.get_running_loop().run_in_executor(None, lambda: scheduler.run_now(manual=True))
+    if scheduler.state["running"]:
+        return RedirectResponse(f"/scan?msg={quote('A scan is already running. Stop it first to start a fresh one.')}", 303)
+    asyncio.get_running_loop().run_in_executor(None, lambda: scheduler.run_now(manual=True))
+    return RedirectResponse("/scan", 303)
+
+
+@app.post("/scan/stop")
+def scan_stop():
+    con = store.connect()
+    try:
+        msg = scheduler.request_stop(con)
+    finally:
+        con.close()
+    return RedirectResponse(f"/scan?msg={quote(msg)}", 303)
+
+
+@app.post("/scan/alert/dismiss")
+def alert_dismiss(key: str = Form(...)):
+    con = store.connect()
+    try:
+        health.dismiss(con, key)
+    finally:
+        con.close()
     return RedirectResponse("/scan", 303)
 
 

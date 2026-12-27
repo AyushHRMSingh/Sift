@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .. import matching, packs, settings, sinks, store
+from .. import health, matching, packs, settings, similarity, sinks, store
 from ..descriptions import pending, refetch
 from ..proxies import live as live_proxies
 from ..scan import run_scan
@@ -43,10 +43,25 @@ def laptop_mode(cfg: dict) -> bool:
     return cfg.get("scanner") == "laptop" and bool(settings.WORKER_TOKEN)
 
 
+stop_event = threading.Event()  # set by Stop on the Scan page: the scan ends after the search in hand
+
+
+def after_scan(con, res: dict) -> None:
+    """After any scan, this server's or the laptop's: board health (alerts), then resume similarity for the new jobs
+    so the queue is ready when you look."""
+    health.record(con, res, full_scan=True, final=True, searches=res.get("searches"))
+    try:
+        similarity.refresh(con)
+    except Exception:
+        log.exception("resume similarity failed")
+
+
 def run_now(manual: bool = False) -> bool:
-    """Run one scan synchronously. Returns False if one is already running."""
+    """Run one scan synchronously. Returns False if one is already running. Refused searches are retried inside
+    the scan after a wait (Stop cuts the wait short); with scans hours apart, nothing else needs the lock then."""
     if not _lock.acquire(blocking=False):
         return False
+    stop_event.clear()
     con = store.connect()
     try:
         cfg = get_config(con)
@@ -55,16 +70,33 @@ def run_now(manual: bool = False) -> bool:
         res = run_scan(cfg["queries"], cfg["cities"], cfg["sites"], cfg["results"], days,
                        cfg["full_descriptions"], pause=cfg["pause_seconds"], retries=int(cfg["retries"]),
                        retry_wait=cfg["retry_wait_minutes"] * 60,
-                       progress=lambda msg, f: state.update(message=msg, progress=f))
-        log.info("scan done: %s", {k: v for k, v in res.items() if k != "errors"})
+                       progress=lambda msg, f: state.update(message=msg, progress=f),
+                       sleep=stop_event.wait, stop=stop_event)
+        after_scan(con, res)
+        log.info("scan done: %s", {k: v for k, v in res.items() if k not in ("errors", "failed")})
         return True
-    except Exception:
+    except Exception as e:
         log.exception("scan crashed")
+        try:
+            health.crashed(con, e)
+        except Exception:
+            log.exception("could not record the crash")
         return True
     finally:
         state.update(running=False, message="idle", progress=0.0)
         con.close()
         _lock.release()
+
+
+def request_stop(con) -> str:
+    """Stop the scan in progress, here or on the laptop."""
+    if laptop_mode(get_config(con)):
+        store.set_kv(con, "scan_stop", True)  # the laptop hears it on its next progress report (at least once a minute)
+        store.set_kv(con, "scan_requested", None)
+    if state["running"]:
+        stop_event.set()
+        return "Stopping after the search in hand."
+    return "Nothing is running."
 
 
 REFETCH_EVERY_MIN = 15  # LinkedIn descriptions trickle in between scans, never right after one
@@ -83,7 +115,8 @@ def refetch_round() -> dict | None:
                 or not pending(con, 1):
             return None
         state.update(running=True, message="fetching missing descriptions", progress=0.0)
-        res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(),
+        stop_event.clear()
+        res = refetch(con, limit=REFETCH_BATCH, proxies=live_proxies(), stop=stop_event,
                       progress=lambda msg, f: state.update(message=msg, progress=f))
         log.info("description refetch: %s", res)
         return res

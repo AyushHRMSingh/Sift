@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
 {% if msg %}<p class="small">{{ msg }}</p>{% endif %}
+{% for key, text in alerts.items() %}<div class="card row" style="border-color:var(--acc)">
+  <p class="grow small" style="margin:0"><b class="err">Board alert.</b> {{ text }}</p>
+  <form method="post" action="/scan/alert/dismiss"><input type="hidden" name="key" value="{{ key }}"><button class="link small">Dismiss</button></form></div>{% endfor %}
 {% if not configured %}<div class="card"><h3>First, pick what to scan</h3>
   <p class="mut small" style="margin-bottom:0">The scanner is paused until you save the settings below. The ones ticked are suggestions; change them to fit you. Once saved, the first scan starts within a minute if "Scan automatically" is on, or press Scan now.</p></div>{% endif %}
 <div class="card">
   <div class="row"><h3 class="grow">Scanner</h3>
+  {% if state.running %}<form method="post" action="/scan/stop"><button class="small danger">Stop</button></form>{% endif %}
   <form method="post" action="/scan/run"><button class="primary" {{ 'disabled' if state.running }}>{{ 'Running…' if state.running else 'Scan now' }}</button></form></div>
   <p class="mut" id="st">{% if state.running %}Scanning: {{ state.message }} ({{ (state.progress * 100)|int }}%){% else %}Idle.{% endif %}
   {% if laptop %}<br><span class="small">Scans run on the laptop. Last check-in: {{ (worker_seen[:16]|replace('T',' ')) ~ ' UTC' if worker_seen else 'never' }}.</span>{% endif %}</p>

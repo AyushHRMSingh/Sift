@@ -1,6 +1,7 @@
 # Region pack: India. Copy this file to make a pack for another country.
 
 name = "India"
+country = "India"                  # how job locations end in this country ("Pune, Maharashtra, India")
 timezone = "Asia/Kolkata"          # default for the Discord digest (REMINDER_TZ overrides)
 
 # JobSpy search parameters. {city} and {term} are filled in per search.
@@ -22,6 +23,13 @@ default_cities = ["Bangalore", "Mumbai", "Pune"]
 "Bangalore" = ["bangalore", "bengaluru"]
 "Mumbai" = ["mumbai", "navi mumbai", "thane"]
 "Pune" = ["pune"]
+
+# City name -> how boards write its state. Indeed often gives only the state ("KA, India"); such a job counts as
+# being in the searched city when the state matches. Optional: cities without an entry need the city name.
+[states]
+"Bangalore" = ["ka", "karnataka"]
+"Mumbai" = ["mh", "maharashtra"]
+"Pune" = ["mh", "maharashtra"]
 
 [salary]
 currency = "INR"                    # postings in other currencies are left out of pay analysis

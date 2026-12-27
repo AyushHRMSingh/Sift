@@ -95,9 +95,19 @@ class Region:
         return re.compile(self.raw.get("degree_pattern", r"\b(bachelor|master|mba|phd|diploma)\b"), re.I)
 
     def city_matches(self, location: str, city: str) -> bool:
+        """Whether a job's location is in the searched city. Some boards (Indeed) only give the state, as in
+        "KA, India": that counts when it is the city's state (the board already searched around the city), but
+        "Mysuru, KA, India" does not."""
         loc = (location or "").lower()
         aliases = {k.lower(): v for k, v in self.cities.items()}.get(city.lower(), [city.lower()])
-        return any(a.lower() in loc for a in aliases)
+        if any(a.lower() in loc for a in aliases):
+            return True
+        states = {k.lower(): v for k, v in self.raw.get("states", {}).items()}.get(city.lower())
+        parts = [p.strip() for p in loc.split(",") if p.strip()]
+        country = self.raw.get("country", "").lower()
+        if parts and country and parts[-1] == country:
+            parts = parts[:-1]
+        return bool(states) and len(parts) == 1 and parts[0] in {s.lower() for s in states}
 
     def annual_salary(self, amount, currency, interval=None) -> float | None:
         """A posting's pay as an annual figure in the region's currency, or None if unusable.

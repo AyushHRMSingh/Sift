@@ -51,7 +51,12 @@ def pay(job) -> str:
     """A job's salary for display in the active region's style; empty when the posting has none."""
     from .. import packs
     get = job.get
-    return packs.active().region.pay_text(get("min_amount"), get("max_amount"), get("currency"), get("interval")) or ""
+    region = packs.active().region
+    shown = region.pay_text(get("min_amount"), get("max_amount"), get("currency"), get("interval"))
+    if shown:
+        return shown
+    est = region.pay_text(get("est_min"), get("est_max"), region.salary["currency"], "yearly")
+    return f"{est} (from description)" if est else ""
 
 
 def apply_link(job) -> str:

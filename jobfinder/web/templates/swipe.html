@@ -34,11 +34,13 @@ form.inline { display:inline }
       <h2 class="title" id="title" style="margin-top:6px"></h2>
       <div><span id="company"></span> <span class="mut" id="where"></span>
         <form id="block" method="post" action="/block" class="inline"><input type="hidden" name="company"><button class="link small" style="min-height:0" title="Hide this company's jobs (undo on Profile)">&middot; Block</button></form></div>
+      <div class="small mut" id="tblock" style="margin-top:4px"></div>
     </div>
     <div id="match" style="text-align:right"><div class="num" id="match-n" style="font:400 2.6rem/1 ui-serif,'New York',Georgia,serif"></div><div class="mut small">% match</div></div>
   </div>
   <p class="mut small num" id="facts" style="margin:14px 0"></p>
   <p class="small" id="note" style="margin:-6px 0 14px;color:var(--acc)"></p>
+  <p class="small mut" id="why" style="margin:-6px 0 14px"></p>
   <div id="tags"></div>
   <div id="desc" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)"></div>
 </article>
@@ -87,6 +89,18 @@ function render(j) {
   vis('match', data.has_profile && j.match != null); $('match-n').textContent = j.match != null ? Math.round(j.match) : '';
   $('facts').textContent = [j.exp_min != null && `${fmt(j.exp_min)}-${fmt(j.exp_max)} yrs experience`, j.posted && `Posted ${j.posted}`,
     j.pay_text, j.applicants_text, j.apply_note, j.reposted && 'Reposted'].filter(Boolean).join('\u00a0\u00a0');
+  // "Hide titles with Java": every job whose title names that skill leaves the queue (undo on Profile)
+  const ts = j.title_skills || [];
+  $('tblock').replaceChildren(...(ts.length ? [document.createTextNode('Hide titles with ')] : []), ...ts.map(s => {
+    const f = Object.assign(document.createElement('form'), {method: 'post', action: '/block-title', className: 'inline'});
+    f.dataset.confirm = `Hide every job whose title mentions ${s}? Undo on Profile.`;
+    f.append(Object.assign(document.createElement('input'), {type: 'hidden', name: 'term', value: s}),
+             Object.assign(document.createElement('button'), {className: 'link small', textContent: s, title: `Hide jobs with ${s} in the title`}));
+    f.querySelector('button').style.cssText = 'min-height:0;margin-right:8px;text-decoration:underline';
+    return f;
+  }));
+  const why = j.why || [];
+  vis('why', why.length); $('why').textContent = why.length ? 'Ranked here: ' + why.join(' · ') : '';
   const n = j.company_note;
   vis('note', n);
   if (n) $('note').textContent = `You applied to ${j.company} ${n.days}d ago${n.n > 1 ? ` (${n.n} roles)` : ''}. Save only if this one fits better.`;

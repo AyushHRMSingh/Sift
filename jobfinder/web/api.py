@@ -4,7 +4,7 @@ import pandas as pd
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 
-from .. import matching, sinks, store
+from .. import matching, similarity, sinks, store
 from . import auth, security
 from .filters import applicants, pay, plain, safe_url
 
@@ -41,11 +41,15 @@ def _job(j: dict, row, prof, history: dict | None = None) -> dict:
         "open_url": safe_url(j["job_url"]), "applicants_text": applicants(j.get("applicants")) or None,
         "apply_note": _apply_note(j), "reposted": _val(j.get("reposted")) == 1,
         "company_note": store.company_note(history, j["company"]) if history is not None else None,
+        # skills the title names: the card offers to hide every job whose title names one
+        "title_skills": [s for s, w in (j.get("skill_weights") or {}).items() if w >= 2],
+        "why": matching.reasons(row),
     }
 
 
 def batch(con, limit: int, held: list[str]) -> tuple[int, list[dict]]:
     """The swipe queue's length and its next `limit` jobs as cards, skipping the urls in `held`."""
+    similarity.refresh(con, limit=500)  # jobs that came in since the last look; quick when there are none
     prof = matching.Profile(con)
     q = matching.ranked(store.load(con, "new", description=False), prof)
     left = len(q)

@@ -48,13 +48,15 @@ def fetcher(proxies=None, sleep=time.sleep) -> Callable[[str], str | None]:
 
 
 def refetch(con: sqlite3.Connection, limit: int = 20, pause: float = 0.0, fetch=None, sleep=time.sleep, proxies=None,
-            progress: Callable[[str, float], None] | None = None) -> dict:
+            progress: Callable[[str, float], None] | None = None, stop=None) -> dict:
     urls = pending(con, limit)
     if not urls:
         return {"tried": 0, "filled": 0, "blocked": False}
     fetch = fetch or fetcher(proxies, sleep)
     filled = tried = 0
     for i, url in enumerate(urls):
+        if stop is not None and stop.is_set():
+            break
         if progress:
             progress(f"fetching missing descriptions ({i + 1}/{len(urls)})", i / len(urls))
         if i and pause:  # the LinkedIn client paces itself; this is extra spacing on top

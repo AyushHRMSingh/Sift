@@ -24,6 +24,10 @@ class Sink(ABC):
     def push_status(self, job: dict) -> None:
         """Called when a saved job changes status (applied/rejected). Optional."""
 
+    def push_alert(self, text: str) -> None:
+        """Called when something needs your attention: a job board stopped returning jobs, a scan crashed, and the
+        all-clear once it is fine again. Optional."""
+
     def push_reminder(self, counts: dict) -> None:
         """Called at the reminder times with {"saved": jobs to apply to, "queue": jobs left to swipe,
         "follow_up": applications quiet for a week}. Optional."""

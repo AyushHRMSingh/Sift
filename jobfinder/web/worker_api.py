@@ -91,6 +91,7 @@ def scan_start(request: Request):
     con = store.connect()
     try:
         store.set_kv(con, "scan_requested", None)
+        store.set_kv(con, "scan_stop", None)
         scan_id = con.execute("INSERT INTO scans (started) VALUES (?)", (store.now(),)).lastrowid
         con.commit()
         _seen(con)
@@ -141,7 +142,12 @@ async def scan_progress(scan_id: int, request: Request):
     except (TypeError, ValueError):
         frac = 0.0
     scheduler.state.update(running=True, message=f"laptop: {str(body.get('message') or '')[:200]}", progress=frac)
-    return {"ok": True}
+    con = store.connect()
+    try:
+        stop = bool(store.get_kv(con, "scan_stop"))
+    finally:
+        con.close()
+    return {"ok": True, "stop": stop}
 
 
 @router.post("/scan/{scan_id}/finish")
@@ -151,15 +157,33 @@ async def scan_finish(scan_id: int, request: Request):
     errors = [str(e)[:500] for e in (body.get("errors") or [])][:200]
     con = store.connect()
     try:
-        con.execute("UPDATE scans SET finished=?, added=?, seen=?, errors=? WHERE id=? AND finished IS NULL",
-                    (store.now(), int(body.get("added") or 0), int(body.get("seen") or 0),
-                     "\n".join(errors) or None, scan_id))
+        done = con.execute("UPDATE scans SET finished=?, added=?, seen=?, errors=? WHERE id=? AND finished IS NULL",
+                           (store.now(), int(body.get("added") or 0), int(body.get("seen") or 0),
+                            "\n".join(errors) or None, scan_id)).rowcount
         con.commit()
+        if done:  # board health and resume similarity, as for a scan on this server
+            scheduler.after_scan(con, {"failed": body.get("failed") if isinstance(body.get("failed"), dict) else {},
+                                       "boards": _boards(body.get("boards")), "stopped": bool(body.get("stopped")),
+                                       "searches": _counts(body.get("searches"))})
+        store.set_kv(con, "scan_stop", None)
         _seen(con)
     finally:
         con.close()
     _idle()
     return {"ok": True}
+
+
+def _counts(raw) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k)[:40]: int(v) for k, v in list(raw.items())[:50] if isinstance(v, (int, float))}
+
+
+def _boards(raw) -> dict[str, list[int]]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k)[:40]: [int(v[0]), int(v[1])] for k, v in list(raw.items())[:50]
+            if isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v)}
 
 
 @router.post("/known")

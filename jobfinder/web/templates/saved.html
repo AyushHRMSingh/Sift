@@ -69,6 +69,9 @@
     {% if status in ('saved','research','rejected') and j.company %}
       <form method="post" action="/block" data-confirm="Hide all jobs from {{ j.company }}? Nothing is deleted; unblock on Profile."><input type="hidden" name="company" value="{{ j.company }}"><button class="link small danger" title="Hide every job from this company (undo on Profile)">Block company</button></form>
     {% endif %}
+    {% if status in ('saved','research','rejected') %}{% for s, w in (j.skill_weights or {}).items() if w >= 2 %}
+      <form method="post" action="/block-title" data-confirm="Hide every job whose title mentions {{ s }}? Undo on Profile."><input type="hidden" name="term" value="{{ s }}"><button class="link small danger" title="Hide every job with {{ s }} in the title (undo on Profile)">Hide {{ s }} titles</button></form>
+    {% endfor %}{% endif %}
   </div>
 </div>
 {% endfor %}

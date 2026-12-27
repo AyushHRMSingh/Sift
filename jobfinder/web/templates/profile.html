@@ -24,4 +24,10 @@
   <textarea name="companies" rows="5" placeholder="Acme Pvt Ltd">{{ prof.blocked|join('\n') }}</textarea>
   <p><button class="primary">Save</button></p>
 </form>
+<form class="card" method="post" action="/profile/blocked-titles">
+  <h3>Hidden job titles</h3>
+  <p class="mut small">One per line. Jobs whose title mentions any of these never show up to swipe. A skill name (like Java or .NET) uses that skill's own matching, so Java doesn't hide JavaScript jobs and .NET also catches ASP.NET and dotnet; any other word must appear on its own, case ignored. Applications you already sent stay visible.</p>
+  <textarea name="terms" rows="5" placeholder=".NET&#10;Java&#10;SAP">{{ prof.blocked_terms|join('\n') }}</textarea>
+  <p><button class="primary">Save</button></p>
+</form>
 {% endblock %}
